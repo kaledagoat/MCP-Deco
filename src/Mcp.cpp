@@ -68,8 +68,13 @@ namespace dm {
           {
             "name": "screenshot",
             "title": "Screenshot the editor",
-            "description": "A picture of the current editor view (without the editor's buttons), to check how the decoration looks.",
-            "inputSchema": {"type": "object", "properties": {}},
+            "description": "A picture of the editor (without its buttons), as the player sees it. By default the current view. area: frame exactly that area, large (a structure, one block), then the camera goes back. uids: only those objects (framed on them), to look at pieces one by one; context=true shows the rest faded behind them.",
+            "inputSchema": {"type": "object", "properties": {
+              "area": "$AREA",
+              "uids": {"type": "array", "items": {"type": "integer"}, "description": "Show only these objects (from get_objects or a placing call)."},
+              "context": {"type": "boolean", "description": "With uids: the rest of the level faded behind them instead of hidden."},
+              "width": {"type": "integer", "description": "Picture width in pixels (default 1280, 320-2048)."}
+            }},
             "annotations": {"readOnlyHint": true}
           },
           {

@@ -465,15 +465,41 @@ namespace dm {
             return result;
         }
 
-        ToolResult screenshot(matjson::Value const&) {
+        ToolResult screenshot(matjson::Value const& args) {
             std::string error;
             auto editor = editorFor(false, error);
             if (!editor) return fail(error);
+            ShotOptions o;
+            o.maxWidth = std::clamp(intArg(args, "width", kScreenshotWidth), 320, 2048);
+            o.context = boolArg(args, "context", false);
+            auto all = allObjects(editor);
+            if (args.contains("uids") && args["uids"].isArray()) {
+                std::set<int> uids;
+                for (auto const& u : args["uids"]) uids.insert(static_cast<int>(u.asInt().unwrapOr(0)));
+                std::vector<GameObject*> picked;
+                for (auto obj : all) {
+                    if (uids.contains(obj->m_uniqueID)) picked.push_back(obj);
+                }
+                if (picked.empty()) return fail("None of those uids are in the level (uids change when the editor reopens: get_objects again).");
+                o.only = std::move(uids);
+                o.objects = &all;
+                if (auto b = boundsOf(picked)) {
+                    double const pad = std::max(15.0, 0.15 * std::max(b->maxX - b->minX, b->maxY - b->minY));
+                    o.area = Rect { b->minX - pad, b->minY - pad, b->maxX + pad, b->maxY + pad };
+                }
+            }
+            if (auto a = areaArg(args)) o.area = *a;
             ToolResult result;
-            result.imageBase64 = captureEditorJpeg(editor, kScreenshotWidth, error);
+            result.imageBase64 = captureEditorJpeg(editor, o, error);
             if (result.imageBase64.empty()) return fail("Couldn't take a screenshot: " + error);
-            auto view = viewRect(editor, true);
-            result.text = fmt::format("Editor view, level x {:.0f} to {:.0f}, y {:.0f} to {:.0f}.", view.minX, view.maxX, view.minY, view.maxY);
+            if (o.area) {
+                result.text = fmt::format("Area x {:.0f} to {:.0f}, y {:.0f} to {:.0f}{}.", o.area->minX, o.area->maxX, o.area->minY, o.area->maxY,
+                    o.only ? (o.context ? ", those objects with the rest faded" : ", only those objects") : "");
+            }
+            else {
+                auto view = viewRect(editor, true);
+                result.text = fmt::format("Editor view, level x {:.0f} to {:.0f}, y {:.0f} to {:.0f}.", view.minX, view.maxX, view.minY, view.maxY);
+            }
             return result;
         }
 

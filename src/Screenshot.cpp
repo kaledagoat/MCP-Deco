@@ -16,6 +16,13 @@ using namespace geode::prelude;
 
 namespace dm {
     std::string captureEditorJpeg(LevelEditorLayer* editor, int maxWidth, std::string& error) {
+        ShotOptions o;
+        o.maxWidth = maxWidth;
+        return captureEditorJpeg(editor, o, error);
+    }
+
+    std::string captureEditorJpeg(LevelEditorLayer* editor, ShotOptions const& options, std::string& error) {
+        int const maxWidth = options.maxWidth;
         if (!editor) {
             error = "the editor isn't open";
             return {};
@@ -27,6 +34,40 @@ namespace dm {
             return {};
         }
 
+        // Frame an area: move the editor camera onto it for this one picture, then put it back.
+        auto layer = editor->m_objectLayer;
+        auto const oldPos = layer->getPosition();
+        float const oldScale = layer->getScale();
+        bool moved = false;
+        if (options.area && options.area->valid()) {
+            auto const& a = *options.area;
+            float const s = std::clamp(0.94f * std::min(win.width / static_cast<float>(a.maxX - a.minX),
+                win.height / static_cast<float>(a.maxY - a.minY)), 0.05f, 12.f);
+            layer->setScale(s);
+            CCPoint const centre { static_cast<float>((a.minX + a.maxX) / 2), static_cast<float>((a.minY + a.maxY) / 2) };
+            auto const at = layer->convertToWorldSpace(centre);
+            layer->setPosition(layer->getPosition() + (CCPoint { win.width / 2, win.height / 2 } - at));
+            editor->updateVisibility(0.f); // load the objects that are on screen now
+            moved = true;
+        }
+
+        // Only some objects: the rest hidden (or faded behind them) for this picture.
+        std::vector<std::pair<GameObject*, bool>> hidden;
+        std::vector<std::pair<GameObject*, GLubyte>> faded;
+        if (options.only && options.objects) {
+            for (auto obj : *options.objects) {
+                if (!obj || options.only->contains(obj->m_uniqueID)) continue;
+                if (options.context) {
+                    faded.push_back({ obj, obj->getOpacity() });
+                    obj->setOpacity(static_cast<GLubyte>(obj->getOpacity() / 5));
+                }
+                else {
+                    hidden.push_back({ obj, obj->isVisible() });
+                    obj->setVisible(false);
+                }
+            }
+        }
+
         // The level as the player sees it, minus the editor's own buttons and menus.
         auto ui = editor->m_editorUI;
         bool const uiVisible = ui && ui->isVisible();
@@ -35,6 +76,14 @@ namespace dm {
         editor->visit();
         rt->end();
         if (ui) ui->setVisible(uiVisible);
+
+        for (auto const& [obj, was] : hidden) obj->setVisible(was);
+        for (auto const& [obj, was] : faded) obj->setOpacity(was);
+        if (moved) {
+            layer->setScale(oldScale);
+            layer->setPosition(oldPos);
+            editor->updateVisibility(0.f);
+        }
 
         CCImage* image = rt->newCCImage(true);
         if (!image || !image->getData()) {
