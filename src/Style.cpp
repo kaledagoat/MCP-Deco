@@ -111,7 +111,7 @@ namespace dm {
             return p;
         }
 
-        // Drop pieces too big for the anchor, and stacked copies (same piece within a few units: creators stack
+        // Drop pieces too big for the anchor, and stacked copies (same piece within 8 units: creators stack
         // strokes, but stamped on a small target the stack reads as a blob).
         void cleanPieces(std::vector<MotifPiece>& pieces, std::unordered_map<int, ObjInfo> const& info, double maxSize) {
             std::vector<MotifPiece> out;
@@ -124,7 +124,7 @@ namespace dm {
                     double dr = std::fabs(norm360(p.rot - q.rot));
                     if (q.id == p.id && q.color == p.color && q.detail == p.detail && q.zLayer == p.zLayer &&
                         std::min(dr, 360 - dr) <= 5 && std::fabs(q.sx - p.sx) < 0.05 && std::fabs(q.sy - p.sy) < 0.05 &&
-                        std::fabs(q.u - p.u) <= 4 && std::fabs(q.v - p.v) <= 4) {
+                        std::fabs(q.u - p.u) <= 8 && std::fabs(q.v - p.v) <= 8) {
                         dup = true;
                         break;
                     }
