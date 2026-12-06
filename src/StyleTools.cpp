@@ -6,6 +6,7 @@
 //   <geode save>/starryprojection-dev.deco-mcp/learned-styles/ one JSON per learned style
 #include "EditorShared.hpp"
 #include "LevelData.hpp"
+#include "ObjectString.hpp"
 #include "Style.hpp"
 
 #include <Geode/Geode.hpp>
@@ -835,37 +836,71 @@ namespace dm {
             return f.find("spike") != std::string::npos || f.find("thorn") != std::string::npos;
         };
         o.fill = part("fill", true);
-        // The player's own fill pieces (styles/fills.json) and glow pieces per part (styles/glows.json)
-        auto readPieces = [&](char const* file, std::map<std::string, MotifPiece>& into) {
-        if (auto text = readFile(stylesDir() / file)) {
-            if (auto parsed = matjson::parse(*text); parsed && parsed.unwrap().isObject()) {
-                for (auto const& field : parsed.unwrap()) {
-                    auto key = field.getKey();
-                    if (!key || key->starts_with("_") || !field.isObject()) continue;
-                    MotifPiece p;
-                    p.id = static_cast<int>(field["id"].asInt().unwrapOr(0));
-                    if (p.id <= 0) continue;
-                    p.rot = field["rotation"].asDouble().unwrapOr(0);
-                    p.u = field["u"].asDouble().unwrapOr(0);
-                    p.v = field["v"].asDouble().unwrapOr(0);
-                    p.fx = field["flip_x"].asBool().unwrapOr(false);
-                    p.fy = field["flip_y"].asBool().unwrapOr(false);
-                    p.sx = field["scale_x"].asDouble().unwrapOr(1);
-                    p.sy = field["scale_y"].asDouble().unwrapOr(1);
-                    p.color = static_cast<int>(field["color"].asInt().unwrapOr(0));
-                    p.detail = static_cast<int>(field["detail_color"].asInt().unwrapOr(0));
-                    if (field.contains("z_layer")) zLayerFromName(field["z_layer"].asString().unwrapOr("default"), p.zLayer);
-                    if (field.contains("z_order")) {
-                        p.zOrder = static_cast<int>(field["z_order"].asInt().unwrapOr(0));
-                        p.hasZOrder = true;
-                    }
-                    into[*key] = p;
-                }
+        // The player's own fill pieces (styles/fills.json) and glow pieces per part (styles/glows.json; a part can
+        // be a list: a stack of glows on the same spot).
+        auto pieceOf = [](matjson::Value const& field) {
+            MotifPiece p;
+            p.id = static_cast<int>(field["id"].asInt().unwrapOr(0));
+            p.rot = field["rotation"].asDouble().unwrapOr(0);
+            p.u = field["u"].asDouble().unwrapOr(0);
+            p.v = field["v"].asDouble().unwrapOr(0);
+            p.fx = field["flip_x"].asBool().unwrapOr(false);
+            p.fy = field["flip_y"].asBool().unwrapOr(false);
+            p.sx = field["scale_x"].asDouble().unwrapOr(field["scale"].asDouble().unwrapOr(1));
+            p.sy = field["scale_y"].asDouble().unwrapOr(field["scale"].asDouble().unwrapOr(1));
+            p.color = static_cast<int>(field["color"].asInt().unwrapOr(0));
+            p.detail = static_cast<int>(field["detail_color"].asInt().unwrapOr(0));
+            if (field.contains("z_layer")) zLayerFromName(field["z_layer"].asString().unwrapOr("default"), p.zLayer);
+            if (field.contains("z_order")) {
+                p.zOrder = static_cast<int>(field["z_order"].asInt().unwrapOr(0));
+                p.hasZOrder = true;
+            }
+            return p;
+        };
+        auto readJson = [](char const* file) -> std::optional<matjson::Value> {
+            auto text = readFile(stylesDir() / file);
+            if (!text) return std::nullopt;
+            auto parsed = matjson::parse(*text);
+            if (!parsed || !parsed.unwrap().isObject()) return std::nullopt;
+            return parsed.unwrap();
+        };
+        if (auto json = readJson("fills.json")) {
+            for (auto const& field : *json) {
+                auto key = field.getKey();
+                if (!key || key->starts_with("_") || !field.isObject()) continue;
+                auto p = pieceOf(field);
+                if (p.id > 0) o.userFills[*key] = p;
             }
         }
-        };
-        readPieces("fills.json", o.userFills);
-        readPieces("glows.json", o.userGlows);
+        if (auto json = readJson("glows.json")) {
+            for (auto const& field : *json) {
+                auto key = field.getKey();
+                if (!key || key->starts_with("_")) continue;
+                std::vector<MotifPiece> stack;
+                if (field.isObject()) {
+                    if (auto p = pieceOf(field); p.id > 0) stack.push_back(p);
+                } else if (field.isArray()) {
+                    for (auto const& item : field) {
+                        if (!item.isObject()) continue;
+                        if (auto p = pieceOf(item); p.id > 0) stack.push_back(p);
+                    }
+                }
+                if (!stack.empty()) o.userGlows[*key] = stack;
+            }
+        }
+        o.mirror = boolArg(args, "mirror", true);
+        o.beams = part("beams", true);
+        if (!boolArg(args, "inset", true)) o.insetScales.clear();
+        {
+            std::string infoError;
+            auto info = objectInfo(infoError);
+            o.spriteLength = [info](int id) {
+                if (info) {
+                    if (auto it = info->find(id); it != info->end()) return it->second.w;
+                }
+                return 30.0;
+            };
+        }
         o.seed = static_cast<uint32_t>(intArg(args, "seed", static_cast<int>(std::random_device {}() & 0x7fffffff)));
         o.area = bg;
         o.limit = static_cast<size_t>(std::clamp(intArg(args, "limit", static_cast<int>(kDefaultLimit)), 1, static_cast<int>(kMaxLimit)));
@@ -900,6 +935,30 @@ namespace dm {
                 if (id < 1 || id > 9999) return fail(fmt::format("group {} is out of range (1-9999)", id));
                 groups.push_back(id);
             }
+        }
+        // One shared group for the whole piece (like Cherry Team's), so it can be pulsed or moved as one: the first
+        // group id no object in the level uses, unless groups were given.
+        int sharedGroup = 0;
+        if (groups.empty() && boolArg(args, "group", true)) {
+            std::set<int> usedGroups;
+            for (auto obj : allObjects(editor)) {
+                auto kv = parseObjectString(obj->getSaveString(editor));
+                auto it = kv.find(57);
+                if (it == kv.end()) continue;
+                size_t pos = 0;
+                auto const& g = it->second;
+                while (pos <= g.size()) {
+                    size_t dot = g.find('.', pos);
+                    auto part = g.substr(pos, dot == std::string::npos ? std::string::npos : dot - pos);
+                    if (!part.empty()) usedGroups.insert(std::atoi(part.c_str()));
+                    if (dot == std::string::npos) break;
+                    pos = dot + 1;
+                }
+            }
+            for (int g = 1; g <= 9999 && !sharedGroup; ++g) {
+                if (!usedGroups.contains(g)) sharedGroup = g;
+            }
+            if (sharedGroup) groups.push_back(sharedGroup);
         }
         for (auto& s : specs) s.groups = groups;
 
@@ -1048,6 +1107,10 @@ namespace dm {
             }
         }
         if (applied.droppedOutside) extra["details_outside_left_out"] = applied.droppedOutside;
+        if (applied.mirrored) extra["mirrored_about_x"] = applied.mirrorAxis;
+        if (applied.ringsPlaced) extra["inset_rings"] = applied.ringsPlaced;
+        if (applied.beamsPlaced) extra["beams"] = applied.beamsPlaced;
+        if (sharedGroup) extra["group"] = sharedGroup;
         if (o.layered && applied.glowsPlaced) {
             auto g = matjson::Value::object();
             for (auto const& [part, id] : applied.glowOf) g[part] = fmt::format("{} ({})", id, spriteOf(id));
@@ -1102,7 +1165,74 @@ namespace dm {
                     if (roles[i] == 3 && !specs[i].color) specs[i].color = accent;
                 }
             }
-            if (darkScene && accent && accentScore >= 100) {
+            // Colour family (Cherry Team's way): one base channel in the accent colour and copies of it for the outlines
+            // (40%), details (65%), glow (additive), beams (18%) and the inset rings' light edge (15%); the fill keeps
+            // its dark colour. Pulsing the base channel recolours the whole piece.
+            bool familyDone = false;
+            if (boolArg(args, "color_family", true) && accent && accentScore >= 100) {
+                auto used = usedChannels(editor);
+                for (auto const& sp : specs) used.insert(sp.color);
+                auto freeChannel = [&]() {
+                    for (int ch = 1; ch <= 999; ++ch) {
+                        if (!used.contains(ch)) {
+                            used.insert(ch);
+                            return ch;
+                        }
+                    }
+                    return 0;
+                };
+                Rgb const a = colorOf(accent);
+                cocos2d::ccColor3B const rgb { static_cast<GLubyte>(a.r), static_cast<GLubyte>(a.g), static_cast<GLubyte>(a.b) };
+                int const base = freeChannel();
+                auto copyOf = [&](int ch, bool blending, float opacity) {
+                    setChannelColor(editor, ch, rgb, blending, opacity);
+                    for (auto m : { editor->m_levelSettings ? editor->m_levelSettings->m_effectManager : nullptr, editor->m_effectManager }) {
+                        if (!m) continue;
+                        if (auto act = m->getColorAction(ch)) {
+                            act->m_copyID = base;
+                            if (m == editor->m_effectManager) m->colorActionChanged(act);
+                        }
+                    }
+                };
+                int outline = 0, detail = 0, glow = 0, beam = 0, ring = 0;
+                if (base && (outline = freeChannel()) && (detail = freeChannel()) && (glow = freeChannel()) && (beam = freeChannel()) &&
+                    (ring = freeChannel())) {
+                    setChannelColor(editor, base, rgb, false, 1.0f);
+                    copyOf(outline, false, 0.4f);
+                    copyOf(detail, false, 0.65f);
+                    copyOf(glow, true, 1.0f);
+                    copyOf(beam, false, 0.18f);
+                    copyOf(ring, false, 0.15f);
+                    int fillChannel = 0;
+                    for (size_t i = 0; i < specs.size() && !fillChannel; ++i) {
+                        if (roles[i] == 0) fillChannel = channelOf(specs[i]);
+                    }
+                    for (size_t i = 0; i < specs.size(); ++i) {
+                        auto& sp = specs[i];
+                        sp.detailColor = 0;
+                        switch (roles[i]) {
+                        case 1: sp.color = o.pieceKind(sp.id) == 1 ? outline : o.pieceKind(sp.id) == 2 ? glow : detail; break;
+                        case 3: sp.color = glow; break;
+                        case 4: sp.color = ring; break;
+                        case 5: sp.color = fillChannel; break;
+                        case 6: sp.color = beam; break;
+                        default: break;
+                        }
+                    }
+                    auto v = matjson::Value::object();
+                    v["base"] = base;
+                    v["color"] = hexColor(a.r, a.g, a.b);
+                    v["outlines"] = outline;
+                    v["details"] = detail;
+                    v["glow"] = glow;
+                    v["beams"] = beam;
+                    v["ring_light"] = ring;
+                    v["note"] = "All copy the base channel: change or pulse the base to recolour the whole piece.";
+                    extra["color_family"] = v;
+                    familyDone = true;
+                }
+            }
+            if (!familyDone && darkScene && accent && accentScore >= 100) {
                 Rgb const a = colorOf(accent);
                 int dimChannel = 0;
                 int outlines = 0, details = 0;

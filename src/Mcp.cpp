@@ -280,6 +280,7 @@ namespace dm {
                 "corners": {"type": "boolean", "description": "Outer corners (default true)."},
                 "on_blocks": {"type": "boolean", "description": "Pieces on the blocks' faces (default false)."},
                 "background": {"type": "boolean", "description": "Background pieces in empty space around them (default true)."},
+                "beams": {"type": "boolean", "description": "Layered: thin vertical light lines behind the structure (B2), as tall as it (default true)."},
                 "fill": {"type": "boolean", "description": "First fill every block and slope with the style's fill piece so the structure is one solid mass, then add the details on top (default true)."},
                 "slopes": {"type": "boolean", "description": "Slopes and other solids that aren't whole blocks (half blocks, thin platforms), each with motifs learned around solids of the same shape, turned and flipped to match (default true)."}
               }},
@@ -287,6 +288,10 @@ namespace dm {
               "object_color": {"type": "boolean", "description": "With scene_colors: also the Object colour (1004), the default colour of blocks and spikes, so the level's blocks take the style's colour (hell: black). Recolours every object on 1004 (default false)."},
               "layered": {"type": "boolean", "description": "Fill (B1), then outlines (default layer), details (T1), glow (T2); outlines and details only inside the structure (default true)."},
               "hide_blocks": {"type": "boolean", "description": "Hide the decorated blocks (still solid) so only the decoration shows (default true; set_hidden shows them again)."},
+              "color_family": {"type": "boolean", "description": "Layered: one base channel in the style's accent colour, with copies of it for outlines, details, glow, beams and ring edges (pulse the base to recolour all). Default true."},
+              "mirror": {"type": "boolean", "description": "Mirror the left half's deco onto the right when the structure is left-right symmetric. Default true."},
+              "inset": {"type": "boolean", "description": "Inset rings: smaller copies of the fill on each block, light and dark in turn (a carved bevel). Default true."},
+              "group": {"type": "boolean", "description": "Put all the deco in one new free group (when no groups are given). Default true."},
               "visible_on_dark": {"type": "boolean", "description": "Layered: outlines and details that would be dark on a dark scene take the style's brightest colour (details a darker shade). Default true."},
               "scene_colors": {"type": "boolean", "description": "Also set the level's background, ground, middleground and line colours to the style's, so the deco is seen the way its creator lit it (default false; the old colours are in the answer)."},
               "consistent": {"type": "boolean", "description": "One motif per part across the target, every top edge alike, each slope shape alike (default true). false: every edge picks its own."},

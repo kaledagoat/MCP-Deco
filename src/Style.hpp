@@ -132,9 +132,18 @@ namespace dm {
         // the glow the styles' creators used on that part. userGlows (glows.json) override it per part key.
         bool layered = true;
         std::function<int(int id)> pieceKind;
-        std::map<std::string, MotifPiece> userGlows;
+        std::map<std::string, std::vector<MotifPiece>> userGlows; // a list per part: stacked glows (core + halo)
         std::function<bool(int id)> isSpike; // details that get the "spike" glow (glows.json) on themselves
         double snapStep = 7.5; // outlines and details: positions on this grid, rotations on 90 degrees
+        // Inset rings: the fill piece again at these scales on each block / slope, inside the fill (a carved bevel).
+        std::vector<double> insetScales { 0.75, 0.5 };
+        // Mirror: when the structure is left-right symmetric, decorate the left half and mirror it onto the right.
+        bool mirror = true;
+        // Beams: thin vertical lines behind the structure (B2), every beamStep units, as tall as it.
+        bool beams = true;
+        int beamId = 1754;
+        double beamStep = 6;
+        std::function<double(int id)> spriteLength; // a piece's unscaled width (for sizing beams)
         uint32_t seed = 1;
         Rect area;              // where background patches may go
         size_t limit = 3000;
@@ -148,9 +157,12 @@ namespace dm {
         std::set<std::string> shapesWithoutMotifs; // shapes in the target none of the styles has deco for
         std::set<int> channels; // colour channels the placed pieces use (to import the palette)
         std::vector<int> styleOf; // for each spec, which of the given styles it came from
-        std::vector<uint8_t> roleOf; // for each spec: 0 fill, 1 detail (edges, corners, slopes, on blocks), 2 background, 3 glow
+        std::vector<uint8_t> roleOf; // for each spec: 0 fill, 1 detail (edges, corners, slopes, on blocks), 2 background, 3 glow,
+                                 // 4 inset ring (light), 5 inset ring (dark), 6 beam
         int droppedOutside = 0;      // details left out because they sat outside the structure
-        int glowsPlaced = 0;
+        int glowsPlaced = 0, ringsPlaced = 0, beamsPlaced = 0;
+        bool mirrored = false;
+        double mirrorAxis = 0;
         std::map<std::string, int> glowOf; // which glow piece each part got
         bool truncated = false;
     };

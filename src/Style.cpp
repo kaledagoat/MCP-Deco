@@ -1365,6 +1365,19 @@ namespace dm {
                 for (auto const& [cx, cy] : cells) {
                     put(p, centerOf(cx), centerOf(cy), p.rot, p.fx, p.fy, blockStyle);
                     res.blocksFilled++;
+                    // Inset rings: the fill again, smaller, light and dark in turn (a carved bevel), layered mode only.
+                    if (glowLayer) {
+                        for (size_t k = 0; k < o.insetScales.size(); ++k) {
+                            MotifPiece q = p;
+                            q.sx = p.sx * o.insetScales[k];
+                            q.sy = p.sy * o.insetScales[k];
+                            size_t const before = res.specs.size();
+                            put(q, centerOf(cx), centerOf(cy), p.rot, p.fx, p.fy, blockStyle);
+                            if (res.specs.size() == before) break;
+                            res.roleOf.back() = static_cast<uint8_t>(k % 2 == 0 ? 4 : 5);
+                            res.ringsPlaced++;
+                        }
+                    }
                 }
             }
             for (auto const& a : anchors) {
@@ -1529,13 +1542,18 @@ namespace dm {
                 }
             }
         }
-        // Glow layer: one glow piece per kind of part, a different one for each where the styles have several, taken
-        // from the glow the creators put on that part (the most used one), or the player's glows.json.
+        // Glow layer: one glow per kind of part, a different one for each where the styles have several, taken from
+        // the glow the creators put on that part (the most used one), or the player's glows.json, where a part can
+        // have a stack (a bright core and a wide halo on the same spot, a doubled spike glow...).
         if (glowLayer) {
+            struct GlowSet {
+                std::vector<MotifPiece> pieces;
+                int style = 0;
+            };
             std::set<int> usedGlow;
             auto glowFor = [&](std::string const& key, std::vector<std::pair<MotifSet const*, int>> const& sets, bool centreAlong)
-                -> std::optional<std::pair<MotifPiece, int>> {
-                if (auto u = o.userGlows.find(key); u != o.userGlows.end()) return std::pair { u->second, 0 };
+                -> std::optional<GlowSet> {
+                if (auto u = o.userGlows.find(key); u != o.userGlows.end() && !u->second.empty()) return GlowSet { u->second, 0 };
                 struct Cand {
                     MotifPiece piece;
                     int style = 0;
@@ -1554,8 +1572,7 @@ namespace dm {
                             char buf[128];
                             std::snprintf(buf, sizeof buf, "%d|%.0f|%.0f|%.0f|%.1f|%.1f|%d%d", q.id, q.u, q.v, norm360(q.rot), q.sx, q.sy,
                                 q.fx ? 1 : 0, q.fy ? 1 : 0);
-                            std::string const sig = buf;
-                            auto& c = cands[sig];
+                            auto& c = cands[std::string(buf)];
                             if (!c.piece.id) {
                                 c.piece = q;
                                 c.style = style;
@@ -1573,9 +1590,9 @@ namespace dm {
                 if (bestNew) best = bestNew;
                 if (!best) return std::nullopt;
                 usedGlow.insert(best->piece.id);
-                return std::pair { best->piece, best->style };
+                return GlowSet { { best->piece }, best->style };
             };
-            auto putGlow = [&](MotifPiece const& p, int style, double x, double y, double rot, bool fx, bool fy) {
+            auto putGlow = [&](MotifPiece const& p, int style, double x, double y, double rot, bool fx, bool fy, double scale = 1) {
                 if (res.specs.size() >= o.limit) {
                     res.truncated = true;
                     return;
@@ -1585,8 +1602,8 @@ namespace dm {
                 spec.x = x;
                 spec.y = y;
                 spec.rotation = norm360(rot);
-                spec.scaleX = p.sx;
-                spec.scaleY = p.sy;
+                spec.scaleX = p.sx * scale;
+                spec.scaleY = p.sy * scale;
                 spec.flipX = fx;
                 spec.flipY = fy;
                 spec.color = p.color;
@@ -1597,6 +1614,12 @@ namespace dm {
                 res.roleOf.push_back(3);
                 res.glowsPlaced++;
             };
+            // A stack in a frame (edges / corners): u along, v outward.
+            auto putFramed = [&](GlowSet const& g, double ax, double ay, Frame const& f) {
+                for (auto const& p : g.pieces) {
+                    putGlow(p, g.style, ax + p.u * f.tx + p.v * f.nx, ay + p.u * f.ty + p.v * f.ny, f.base + p.rot, p.fx, p.fy);
+                }
+            };
             auto setsOf = [&](MotifSet Style::*part) {
                 std::vector<std::pair<MotifSet const*, int>> v;
                 for (int i = 0; i < static_cast<int>(styles.size()); ++i) v.push_back({ &(styles[i]->*part), i });
@@ -1605,41 +1628,36 @@ namespace dm {
             if (o.edges) {
                 char const* keys[3] = { "top", "side", "bottom" };
                 MotifSet Style::*parts[3] = { &Style::top, &Style::side, &Style::bottom };
-                std::optional<std::pair<MotifPiece, int>> g[3];
+                std::optional<GlowSet> g[3];
                 for (int k = 0; k < 3; ++k) {
                     g[k] = glowFor(keys[k], setsOf(parts[k]), true);
-                    if (g[k]) res.glowOf[keys[k]] = g[k]->first.id;
+                    if (g[k]) res.glowOf[keys[k]] = g[k]->pieces[0].id;
                 }
                 for (int s = 0; s < 4; ++s) {
                     auto const& gl = g[s == 0 ? 0 : s == 2 ? 2 : 1];
                     if (!gl) continue;
                     auto const& f = kFrames[s];
                     int const nx = static_cast<int>(f.nx), ny = static_cast<int>(f.ny);
-                    auto const& p = gl->first;
                     for (auto const& [cx, cy] : cells) {
                         if (solids.has(cx + nx, cy + ny)) continue;
-                        double ax = centerOf(cx) + nx * kHalf, ay = centerOf(cy) + ny * kHalf;
-                        putGlow(p, gl->second, ax + p.u * f.tx + p.v * f.nx, ay + p.u * f.ty + p.v * f.ny, f.base + p.rot, p.fx, p.fy);
+                        putFramed(*gl, centerOf(cx) + nx * kHalf, centerOf(cy) + ny * kHalf, f);
                     }
                 }
             }
             if (o.corners) {
                 if (auto gl = glowFor("corner", setsOf(&Style::corner), false)) {
-                    res.glowOf["corner"] = gl->first.id;
-                    auto const& p = gl->first;
+                    res.glowOf["corner"] = gl->pieces[0].id;
                     for (auto const& [cx, cy] : cells) {
                         for (int c = 0; c < 4; ++c) {
                             int ex = kCornerDir[c][0], ey = kCornerDir[c][1];
                             if (solids.has(cx + ex, cy) || solids.has(cx, cy + ey) || solids.has(cx + ex, cy + ey)) continue;
-                            auto const& f = kFrames[c];
-                            double ax = centerOf(cx) + ex * kHalf, ay = centerOf(cy) + ey * kHalf;
-                            putGlow(p, gl->second, ax + p.u * f.tx + p.v * f.nx, ay + p.u * f.ty + p.v * f.ny, f.base + p.rot, p.fx, p.fy);
+                            putFramed(*gl, centerOf(cx) + ex * kHalf, centerOf(cy) + ey * kHalf, kFrames[c]);
                         }
                     }
                 }
             }
             if (o.shapes) {
-                std::map<std::string, std::optional<std::pair<MotifPiece, int>>> perShape;
+                std::map<std::string, std::optional<GlowSet>> perShape;
                 for (auto const& a : anchors) {
                     if (detailOfBlocks(a, solids)) continue;
                     auto it = perShape.find(a.shape);
@@ -1649,46 +1667,76 @@ namespace dm {
                             if (auto f = styles[i]->shapes.find(a.shape); f != styles[i]->shapes.end()) sets.push_back({ &f->second, i });
                         }
                         it = perShape.emplace(a.shape, glowFor(a.shape, sets, false)).first;
-                        if (it->second) res.glowOf[a.shape] = it->second->first.id;
+                        if (it->second) res.glowOf[a.shape] = it->second->pieces[0].id;
                     }
                     if (!it->second) continue;
-                    auto const& p = it->second->first;
-                    double x, y;
-                    toWorld(a, p.u, p.v, x, y);
-                    double rot = p.rot;
-                    bool fx = p.fx, fy = p.fy;
-                    throughFlips(a, rot, fx, fy);
-                    putGlow(p, it->second->second, x, y, a.rot + rot, fx, fy);
+                    for (auto const& p : it->second->pieces) {
+                        double x, y;
+                        toWorld(a, p.u, p.v, x, y);
+                        double rot = p.rot;
+                        bool fx = p.fx, fy = p.fy;
+                        throughFlips(a, rot, fx, fy);
+                        putGlow(p, it->second->style, x, y, a.rot + rot, fx, fy);
+                    }
+                }
+            }
+            // Spikes in the details get the player's "spike" glow stack on themselves (turned, flipped, scaled with them).
+            if (o.isSpike) {
+                if (auto g = o.userGlows.find("spike"); g != o.userGlows.end()) {
+                    size_t const n = res.specs.size();
+                    for (size_t i = 0; i < n; ++i) {
+                        if (res.roleOf[i] != 1 || !o.isSpike(res.specs[i].id)) continue;
+                        auto const sp = res.specs[i];
+                        double const r = sp.rotation * 3.14159265358979 / 180.0;
+                        for (auto const& p : g->second) {
+                            double const u = (sp.flipX ? -p.u : p.u) * sp.scaleX, v = (sp.flipY ? -p.v : p.v) * sp.scaleY;
+                            putGlow(p, res.styleOf[i], sp.x + u * std::cos(r) + v * std::sin(r), sp.y - u * std::sin(r) + v * std::cos(r),
+                                sp.rotation + p.rot, sp.flipX != p.fx, sp.flipY != p.fy, sp.scaleX);
+                            res.glowOf["spike"] = p.id;
+                        }
+                    }
                 }
             }
         }
 
-        // Spikes in the details get the player's "spike" glow on themselves (turned, flipped and scaled with them).
-        if (glowLayer && o.isSpike) {
-            if (auto g = o.userGlows.find("spike"); g != o.userGlows.end()) {
-                auto const& p = g->second;
-                size_t const n = res.specs.size();
-                for (size_t i = 0; i < n; ++i) {
-                    if (res.roleOf[i] != 1 || !o.isSpike(res.specs[i].id)) continue;
-                    auto const sp = res.specs[i];
-                    double const r = sp.rotation * 3.14159265358979 / 180.0;
-                    double const u = (sp.flipX ? -p.u : p.u) * sp.scaleX, v = (sp.flipY ? -p.v : p.v) * sp.scaleY;
-                    PlaceSpec spec;
-                    spec.id = p.id;
-                    spec.x = sp.x + u * std::cos(r) + v * std::sin(r);
-                    spec.y = sp.y - u * std::sin(r) + v * std::cos(r);
-                    spec.rotation = norm360(sp.rotation + p.rot);
-                    spec.scaleX = p.sx * sp.scaleX;
-                    spec.scaleY = p.sy * sp.scaleY;
-                    spec.flipX = sp.flipX != p.fx;
-                    spec.flipY = sp.flipY != p.fy;
-                    spec.color = p.color;
-                    res.specs.push_back(spec);
-                    res.styleOf.push_back(res.styleOf[i]);
-                    res.roleOf.push_back(3);
-                    res.glowsPlaced++;
-                    res.glowOf["spike"] = p.id;
-                }
+        // Structure bounds (blocks and shapes), for beams and the mirror.
+        double bx0 = 1e18, bx1 = -1e18, by0 = 1e18, by1 = -1e18;
+        for (auto const& [cx, cy] : cells) {
+            bx0 = std::min(bx0, cx * kGrid);
+            bx1 = std::max(bx1, cx * kGrid + kGrid);
+            by0 = std::min(by0, cy * kGrid);
+            by1 = std::max(by1, cy * kGrid + kGrid);
+        }
+        for (auto const& a : anchors) {
+            if (detailOfBlocks(a, solids)) continue;
+            double const r = std::max(a.hw, a.hh);
+            bool const turned = std::fmod(std::fabs(a.rot), 180.0) > 45 && std::fmod(std::fabs(a.rot), 180.0) < 135;
+            double const hw = turned ? a.hh : a.hw, hh = turned ? a.hw : a.hh;
+            (void)r;
+            bx0 = std::min(bx0, a.x - hw);
+            bx1 = std::max(bx1, a.x + hw);
+            by0 = std::min(by0, a.y - hh);
+            by1 = std::max(by1, a.y + hh);
+        }
+        bool const haveBounds = bx0 < bx1 && by0 < by1;
+
+        // Beams: thin vertical lines behind the structure, spaced evenly from its middle out, as tall as it.
+        if (glowLayer && o.beams && haveBounds && o.beamId > 0) {
+            double const len = o.spriteLength ? std::max(1.0, o.spriteLength(o.beamId)) : 30.0;
+            double const mid = (bx0 + bx1) / 2, cy = (by0 + by1) / 2, h = by1 - by0;
+            int const n = static_cast<int>(std::floor((bx1 - bx0) / 2 / o.beamStep));
+            for (int k = -n; k <= n; ++k) {
+                if (res.specs.size() >= o.limit) break;
+                PlaceSpec spec;
+                spec.id = o.beamId;
+                spec.x = mid + k * o.beamStep;
+                spec.y = cy;
+                spec.rotation = 90;
+                spec.scaleX = spec.scaleY = std::round(h / len * 100) / 100;
+                res.specs.push_back(spec);
+                res.styleOf.push_back(0);
+                res.roleOf.push_back(6);
+                res.beamsPlaced++;
             }
         }
 
@@ -1722,6 +1770,18 @@ namespace dm {
                 else if (role == 3) {
                     spec.zLayer = t2;
                 }
+                else if (role == 4 || role == 5) {
+                    spec.zLayer = b1;
+                    spec.zOrder = 1 + static_cast<int>(std::round(10 * (1 - spec.scaleX))); // smaller rings on top
+                    spec.hasZOrder = true;
+                }
+                else if (role == 6) {
+                    int b2 = 0;
+                    zLayerFromName("B2", b2);
+                    spec.zLayer = b2;
+                    spec.zOrder = -800;
+                    spec.hasZOrder = true;
+                }
                 else if (role == 1) {
                     int const kind = o.pieceKind(spec.id);
                     if (kind != 2 && o.snapStep > 0) {
@@ -1745,6 +1805,55 @@ namespace dm {
             res.styleOf = std::move(out.styleOf);
             res.roleOf = std::move(out.roleOf);
             res.channels = std::move(out.channels);
+        }
+
+        // Mirror: a left-right symmetric structure gets the left half's deco mirrored onto the right, so both sides
+        // match exactly (pieces on the middle line stay as they are).
+        if (o.mirror && haveBounds) {
+            double const axis = (bx0 + bx1) / 2;
+            int total = 0, matched = 0;
+            for (auto const& [cx, cy] : cells) {
+                ++total;
+                double const mx = 2 * axis - centerOf(cx);
+                if (solids.has(cellOf(mx), cy)) ++matched;
+            }
+            for (auto const& a : anchors) {
+                if (detailOfBlocks(a, solids)) continue;
+                ++total;
+                for (auto const& b : anchors) {
+                    if (b.shape == a.shape && std::fabs(b.x - (2 * axis - a.x)) < 2 && std::fabs(b.y - a.y) < 2) {
+                        ++matched;
+                        break;
+                    }
+                }
+            }
+            if (total > 1 && matched >= total * 0.9) {
+                double const eps = 0.75;
+                std::vector<PlaceSpec> specs;
+                std::vector<int> styleOf;
+                std::vector<uint8_t> roleOf;
+                for (size_t i = 0; i < res.specs.size(); ++i) {
+                    auto const& sp = res.specs[i];
+                    if (sp.x > axis + eps) continue; // the right half comes from the mirror
+                    specs.push_back(sp);
+                    styleOf.push_back(res.styleOf[i]);
+                    roleOf.push_back(res.roleOf[i]);
+                    if (sp.x < axis - eps) {
+                        PlaceSpec m = sp;
+                        m.x = 2 * axis - sp.x;
+                        m.flipX = !sp.flipX;
+                        m.rotation = norm360(-sp.rotation);
+                        specs.push_back(m);
+                        styleOf.push_back(res.styleOf[i]);
+                        roleOf.push_back(res.roleOf[i]);
+                    }
+                }
+                res.specs = std::move(specs);
+                res.styleOf = std::move(styleOf);
+                res.roleOf = std::move(roleOf);
+                res.mirrored = true;
+                res.mirrorAxis = axis;
+            }
         }
         return res;
     }
