@@ -247,9 +247,17 @@ namespace dm {
         }
 
         std::vector<Rect> solidRects(std::vector<GameObject*> const& objs) {
+            // Blocks only: a solid with No Touch (key 121) is decoration, not something to decorate. Read from the
+            // save string, like get_objects, rather than from a member field.
             std::vector<Rect> out;
+            auto editor = LevelEditorLayer::get();
             for (auto obj : objs) {
-                if (kindOf(obj) == "solid") out.push_back(toRect(obj->getObjectRect()));
+                if (kindOf(obj) != "solid") continue;
+                if (editor) {
+                    auto kv = parseObjectString(obj->getSaveString(editor));
+                    if (auto it = kv.find(121); it != kv.end() && it->second == "1") continue;
+                }
+                out.push_back(toRect(obj->getObjectRect()));
             }
             return out;
         }
@@ -419,6 +427,7 @@ namespace dm {
                 auto f = frames.find(obj->m_objectID);
                 o["sprite"] = f == frames.end() ? std::string() : f->second;
                 o["kind"] = kind;
+                if (get(121) == "1") o["no_touch"] = true;
                 o["x"] = num(2, obj->getPositionX());
                 o["y"] = num(3, obj->getPositionY());
                 auto box = obj->boundingBox();
