@@ -1048,9 +1048,9 @@ namespace dm {
                 }
                 return out;
             };
-            if (brief.contains("shapes")) o.shapes = names(brief["shapes"]);
-            else if (reference && (*reference).contains("shapes")) o.shapes = names((*reference)["shapes"]);
-            else if (auto json = readJson("shapes.json")) o.shapes = names((*json)["shapes"]);
+            if (brief.contains("shapes")) o.drawShapes = names(brief["shapes"]);
+            else if (reference && (*reference).contains("shapes")) o.drawShapes = names((*reference)["shapes"]);
+            else if (auto json = readJson("shapes.json")) o.drawShapes = names((*json)["shapes"]);
         }
         if (reference && part("inside", true) && (*reference)["inside"].isArray()) {
             for (auto const& d : (*reference)["inside"]) {
@@ -1642,7 +1642,7 @@ namespace dm {
             editable["colors"] = ec;
             editable["pulses"] = pulsesOut;
             auto shapesJson = matjson::Value::array();
-            for (auto const& n : o.shapes) shapesJson.push(n);
+            for (auto const& n : o.drawShapes) shapesJson.push(n);
             editable["shapes"] = shapesJson;
             out["editable_brief"] = editable;
             out["counts"] = fmt::format("{} pieces + {} pulse triggers", specs.size(), triggers.size());

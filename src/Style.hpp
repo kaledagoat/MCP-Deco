@@ -163,7 +163,7 @@ namespace dm {
         std::vector<InsideDetail> inside;
         // Flat line shapes drawn on the body with 3D-line pieces (not 3D): mouth, core_frame, nose, forehead,
         // corner_brackets, corner_cuts. Sized to the body; mirrored with it.
-        std::vector<std::string> shapes;
+        std::vector<std::string> drawShapes;
         uint32_t seed = 1;
         Rect area;              // where background patches may go
         size_t limit = 3000;

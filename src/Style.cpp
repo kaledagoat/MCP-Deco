@@ -1628,7 +1628,7 @@ namespace dm {
 
         // Drawn shapes: straight lines made of the 3D-line piece 507 (a 30-unit line 4 units above its centre), turned
         // to each segment and stretched to its length, so any flat shape can be drawn edge by edge.
-        if (glowLayer && !o.shapes.empty() && !cells.empty()) {
+        if (glowLayer && !o.drawShapes.empty() && !cells.empty()) {
             double x0 = 1e18, x1 = -1e18, y0 = 1e18, y1 = -1e18;
             for (auto const& [cx, cy] : cells) {
                 x0 = std::min(x0, cx * kGrid);
@@ -1658,7 +1658,7 @@ namespace dm {
                 for (size_t i = 0; i + 1 < p.size(); ++i) seg(p[i].first, p[i].second, p[i + 1].first, p[i + 1].second);
                 if (closed && p.size() > 2) seg(p.back().first, p.back().second, p[0].first, p[0].second);
             };
-            for (auto const& name : o.shapes) {
+            for (auto const& name : o.drawShapes) {
                 if (name == "mouth") {
                     // a zigzag row of teeth across the lower body, the ends turning down
                     double const lo = my - 0.78 * hh, hi = my - 0.56 * hh, half = (x1 - x0) / 2 - 22 * s;
