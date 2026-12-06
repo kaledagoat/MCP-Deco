@@ -7,8 +7,12 @@
 	"name": "Deco MCP",
 	"version": "v1.1.0",
 	"developer": "StarryProjection Dev",
-	"description": "Lets an AI app (Claude, or a local model) decorate in the level editor through MCP.",
-	"tags": ["editor", "utility", "developer"],
+	"description": "Lets an AI app (Claude, or a local model) decorate in the level editor through MCP, and adds a Deco AI panel to the editor.",
+	"tags": [
+		"editor",
+		"utility",
+		"developer"
+	],
 	"settings": {
 		"enabled": {
 			"type": "bool",
@@ -28,6 +32,18 @@
 				"slider": false,
 				"input": true
 			}
+		},
+		"claude-path": {
+			"type": "string",
+			"name": "Claude Code path",
+			"description": "Where <cy>claude.exe</c> is (Claude Code's command-line app). Empty: %USERPROFILE%\\.local\bin\\claude.exe.",
+			"default": ""
+		},
+		"agent-folder": {
+			"type": "string",
+			"name": "Claude Code folder",
+			"description": "The folder Claude Code runs in from the Deco panel: the one where the gd-deco MCP server is set up. Empty: your user folder.",
+			"default": ""
 		}
 	}
 }
