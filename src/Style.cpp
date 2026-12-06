@@ -1645,17 +1645,20 @@ namespace dm {
             }
             double const mx = (x0 + x1) / 2, my = (y0 + y1) / 2, hh = (y1 - y0) / 2;
             double const s = std::clamp(hh / 45.0, 0.5, 3.0); // sizes were made on a body 3 blocks tall
+            // thin: draw with the hairline 1754 (a centred 30x1 line) instead of the 3D line - for fine ornaments
+            bool thin = false;
             auto seg = [&](double ax, double ay, double bx, double by, int role = 12) {
                 if (res.specs.size() >= o.limit) return;
                 double const dx = bx - ax, dy = by - ay, len = std::hypot(dx, dy);
                 if (len < 0.5) return;
                 double const th = -std::atan2(dy, dx) * 180.0 / 3.14159265358979, r = th * 3.14159265358979 / 180.0;
                 PlaceSpec c;
-                c.id = 507;
-                c.x = (ax + bx) / 2 - 4 * std::sin(r);
-                c.y = (ay + by) / 2 - 4 * std::cos(r);
+                c.id = thin ? 1754 : 507;
+                c.x = (ax + bx) / 2 - (thin ? 0 : 4 * std::sin(r));
+                c.y = (ay + by) / 2 - (thin ? 0 : 4 * std::cos(r));
                 c.rotation = norm360(th);
                 c.scaleX = len / 30;
+                if (thin) c.scaleY = std::clamp(s * 1.2, 1.0, 2.0);
                 c.noTouch = true;
                 res.specs.push_back(c);
                 res.styleOf.push_back(0);
@@ -1692,7 +1695,25 @@ namespace dm {
                 path({ { cx, cy + hh2 }, { cx + hw, cy }, { cx, cy - hh2 }, { cx - hw, cy } }, true, role);
             };
             double const W = x1 - x0, H = y1 - y0;
+            // Tsunami ornament layout: each ornament gets its own spot so none overlap - medallions in the upper
+            // corners, sunbursts in the lower corners, the sun on the bottom middle with rays that stop short of
+            // both, the diamond chain from the top down to the sun's ring. Small bodies drop the sunbursts.
+            auto wants = [&](char const* n) { return std::find(o.drawShapes.begin(), o.drawShapes.end(), n) != o.drawShapes.end(); };
+            bool const small = W < 120 || H < 75;
+            bool const wantSun = wants("sun"), wantMed = wants("medallions"), wantChain = wants("diamond_chain");
+            bool const wantBurst = wants("sunbursts") && !(wantSun && W < 150);
+            double const pad = std::max(2.5, 0.08 * std::min(W, H));
+            double const medR = std::clamp(std::min(W * 0.1, H * 0.17), 3.0, 22.0);
+            double const medX = W / 2 - medR - pad, medY = y1 - medR - pad;
+            double const burstR = std::clamp(std::min(W * 0.11, H * 0.17), 4.0, 26.0);
+            double const burstX = W / 2 - burstR - pad, burstY = y0 + burstR + pad;
+            double const sunR = std::clamp(std::min(W, H * 1.6) * 0.13, 4.0, 36.0), sunY = y0 + pad * 0.5;
+            double sunRays = std::min({ sunR * 2.6, H - 2 * pad, W / 2 - pad });
+            if (wantMed) sunRays = std::min(sunRays, std::hypot(medX, medY - sunY) - medR - pad);
+            if (wantBurst) sunRays = std::min(sunRays, burstX - burstR - pad);
+            double const chainBot = wantSun ? sunY + sunR + pad * 0.5 : y0 + pad;
             for (auto const& name : o.drawShapes) {
+                thin = false;
                 if (name == "mouth") {
                     // a zigzag row of teeth across the lower body, the ends turning down
                     double const lo = my - 0.78 * hh, hi = my - 0.56 * hh, half = (x1 - x0) / 2 - 22 * s;
@@ -1803,68 +1824,76 @@ namespace dm {
                         }
                     }
                 } else if (name == "sun") {
-                    // Tsunami sun: a gold double half-ring sitting on the bottom edge, wavy gold rays curling up out of
-                    // it, each ending in a small diamond tick
-                    double const R = std::clamp(std::min(W, H * 1.6) * 0.16, 5.0, 40.0);
-                    double const cy = y0 + 3 * s;
-                    double const r2 = std::min({ R * 2.6, H - 6 * s, W / 2 - 6 * s });
-                    path(ring(mx, cy, R, 0, 180, 10), false);
-                    if (R > 8) path(ring(mx, cy, R - 2.5 * s, 0, 180, 10), false);
-                    if (r2 > R + 6 * s) {
-                        for (double a : { 25.0, 57.5, 90.0, 122.5, 155.0 }) {
+                    // Tsunami sun: a gold double half-ring on the bottom edge, thin wavy rays curling up out of it, each
+                    // ending in a small cyan diamond tick. Rays stop short of the medallions/sunbursts; no middle ray
+                    // under a diamond chain.
+                    thin = true;
+                    path(ring(mx, sunY, sunR, 0, 180, 10), false);
+                    if (sunR > 7) path(ring(mx, sunY, sunR - 2.2 * s, 0, 180, 10), false);
+                    if (sunRays > sunR + 4 * s) {
+                        std::vector<double> angles = small ? std::vector<double> { 45.0, 90.0, 135.0 }
+                                                           : std::vector<double> { 30.0, 60.0, 90.0, 120.0, 150.0 };
+                        for (double a : angles) {
+                            if (wantChain && std::fabs(a - 90) < 1) continue;
                             std::vector<std::pair<double, double>> p;
                             for (int i = 0; i <= 4; ++i) {
-                                double const t = i / 4.0, r = R + 3 * s + t * (r2 - R - 3 * s);
-                                double const aa = (a + 10 * std::sin(t * kPi * 1.5)) * kPi / 180.0;
-                                p.push_back({ mx + r * std::cos(aa), cy + r * std::sin(aa) });
+                                double const t = i / 4.0, r = sunR + 2.5 * s + t * (sunRays - sunR - 2.5 * s);
+                                double const aa = (a + 9 * std::sin(t * kPi * 1.5)) * kPi / 180.0;
+                                p.push_back({ mx + r * std::cos(aa), sunY + r * std::sin(aa) });
                             }
                             path(p, false);
-                            diamond(p.back().first, p.back().second, 1.6 * s, 2.6 * s, 14);
+                            diamond(p.back().first, p.back().second, 1.3 * s, 2.1 * s, 14);
                         }
                     }
                 } else if (name == "medallions") {
-                    // cyan star medallions: a round glow disc, a thin ring and a four-point star, left and right up high
-                    double const m = std::clamp(std::min(W * 0.11, H * 0.15), 4.0, 24.0);
+                    // cyan star medallions in the upper corners: a soft round glow, a thin ring, a four-point star
+                    thin = true;
                     for (int side : { -1, 1 }) {
-                        double const cx = mx + side * W * 0.28, cy = my + H * 0.2;
-                        put(1888, cx, cy, 0, m / 22.0, 9);
-                        auto p = ring(cx, cy, m, 0, 360, 12);
+                        double const cx = mx + side * medX;
+                        put(1888, cx, medY, 0, medR / 26.0, 9);
+                        auto p = ring(cx, medY, medR, 0, 360, 12);
                         p.pop_back();
                         path(p, true, 14);
                         std::vector<std::pair<double, double>> st;
                         for (int k = 0; k < 8; ++k) {
-                            double const a = k * 45 * kPi / 180.0, r = k % 2 ? 0.22 * m : 0.72 * m;
-                            st.push_back({ cx + r * std::cos(a), cy + r * std::sin(a) });
+                            double const a = k * 45 * kPi / 180.0, r = k % 2 ? 0.2 * medR : 0.7 * medR;
+                            st.push_back({ cx + r * std::cos(a), medY + r * std::sin(a) });
                         }
                         path(st, true, 14);
                     }
                 } else if (name == "sunbursts") {
-                    // gold sunbursts: spike art (153) in a ring pointing outward, a soft gold glow in the middle
-                    double const b = std::clamp(std::min(W * 0.13, H * 0.18), 5.0, 30.0);
+                    // gold sunbursts in the lower corners: spike art (153) in a ring pointing outward, soft gold glow
+                    if (!wantBurst) continue;
                     double const ph = o.spriteHeight ? std::max(1.0, o.spriteHeight(153)) : 30.0;
-                    double const k = b * 0.8 / ph;
+                    double const k = burstR * 0.8 / ph;
                     for (int side : { -1, 1 }) {
-                        double const cx = mx + side * W * 0.25, cy = my - H * 0.12;
+                        double const cx = mx + side * burstX;
                         for (int i = 0; i < 10; ++i) {
                             double const a = i * 36.0 + side * 9.0;
                             double const ar = a * kPi / 180.0;
-                            put(153, cx + 0.55 * b * std::cos(ar), cy + 0.55 * b * std::sin(ar), 90 - a, k, 11);
+                            put(153, cx + 0.55 * burstR * std::cos(ar), burstY + 0.55 * burstR * std::sin(ar), 90 - a, k, 11);
                         }
-                        put(1888, cx, cy, 0, b / 40.0, 3);
+                        put(1888, cx, burstY, 0, burstR / 45.0, 3);
                     }
                 } else if (name == "diamond_chain") {
-                    // a vertical chain of small cyan diamonds down the middle line
-                    double const top = y1 - H * 0.12, bot = y0 + H * 0.18, step = 9 * s;
-                    for (double y = top - 2.6 * s; y > bot; y -= step) diamond(mx, y, 2.0 * s, 3.6 * s, 14);
+                    // a vertical chain of small cyan diamonds down the middle, from near the top to the sun's ring
+                    thin = true;
+                    double const step = 7.5 * s, top = y1 - pad - 2.1 * s, bot = chainBot + 2.1 * s;
+                    if (top - bot >= 2 * step) {
+                        for (double y = top; y >= bot - 0.01; y -= step) diamond(mx, y, 1.5 * s, 2.7 * s, 14);
+                    }
                 } else if (name == "dotted_arc") {
-                    // a row of small gold glow dots along a low arch over the bottom edge, under a gold dome line
-                    double const R = std::min(W * 0.42, H * 0.7);
+                    // gold glow dots along a low arch over the bottom edge, under a thin gold dome line (not with a sun:
+                    // both sit on the bottom middle)
+                    if (wantSun) continue;
+                    thin = true;
+                    double const R = std::min(W * 0.4, H * 0.65);
                     int const n = std::max(5, static_cast<int>(std::round(kPi * R * 0.78 / (7 * s))));
                     for (int i = 0; i <= n; ++i) {
                         double const a = (20 + 140.0 * i / n) * kPi / 180.0;
-                        put(1888, mx + R * std::cos(a), y0 + R * std::sin(a), 0, 0.05 * s, 3);
+                        put(1888, mx + R * std::cos(a), y0 + R * std::sin(a), 0, 0.04 * s, 3);
                     }
-                    path(ring(mx, y0, R * 0.62, 0, 180, 10), false);
+                    path(ring(mx, y0, R * 0.6, 0, 180, 10), false);
                 } else if (name == "cheek_marks") {
                     // two short slanted lines under each eye's outer side (left; the mirror makes the right)
                     for (double k : { 0.0, 4.0 }) {
