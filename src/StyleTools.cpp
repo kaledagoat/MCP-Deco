@@ -412,7 +412,7 @@ namespace dm {
             if (table) return table;
             auto built = std::make_shared<std::unordered_map<int, ObjInfo>>();
             auto result = onMainThread([built] {
-                for (auto const& e : catalog()) (*built)[e.id] = { kindEnum(e.kind), e.w > 0 ? e.w : 30.0, e.h > 0 ? e.h : 30.0, e.slope };
+                for (auto const& e : catalog()) (*built)[e.id] = { kindEnum(e.kind), e.w > 0 ? e.w : 30.0, e.h > 0 ? e.h : 30.0, e.slope, e.defColor, e.defDetail };
                 return ok(matjson::Value());
             });
             if (result.isError) {
@@ -976,7 +976,9 @@ namespace dm {
         if (boolArg(args, "scene_colors", false)) {
             auto scene = matjson::Value::array();
             auto manager = editor->m_levelSettings ? editor->m_levelSettings->m_effectManager : nullptr;
-            for (int ch : { 1000, 1001, 1009, 1013, 1014, 1002 }) {
+            std::vector<int> sceneChannels { 1000, 1001, 1009, 1013, 1014, 1002 };
+            if (boolArg(args, "object_color", false)) sceneChannels.push_back(1004);
+            for (int ch : sceneChannels) {
                 Style const* from = nullptr;
                 for (auto s : styles) {
                     for (auto const& c : s->palette) {
@@ -990,7 +992,7 @@ namespace dm {
                 if (player) continue;
                 auto e = matjson::Value::object();
                 e["channel"] = ch;
-                e["name"] = ch == 1000 ? "background" : ch == 1001 ? "ground 1" : ch == 1009 ? "ground 2" : ch == 1002 ? "line" : "middleground";
+                e["name"] = ch == 1000 ? "background" : ch == 1001 ? "ground 1" : ch == 1009 ? "ground 2" : ch == 1002 ? "line" : ch == 1004 ? "object" : "middleground";
                 if (manager) {
                     if (auto old = manager->getColorAction(ch)) {
                         e["was"] = hexColor(old->m_fromColor.r, old->m_fromColor.g, old->m_fromColor.b);

@@ -26,6 +26,7 @@ namespace dm::ed {
         std::string kind;
         float w, h;
         bool slope = false;
+        int defColor = 0, defDetail = 0; // the channels the object uses when none is set
     };
     std::vector<CatalogEntry> const& catalog();
     std::string spriteOf(int id);

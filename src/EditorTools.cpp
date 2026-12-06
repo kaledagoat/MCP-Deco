@@ -101,7 +101,8 @@ namespace dm {
                     continue;
                 }
                 auto size = obj->getContentSize();
-                entries.push_back({ id, frame, kindOf(obj), size.width, size.height, obj->getType() == GameObjectType::Slope });
+                entries.push_back({ id, frame, kindOf(obj), size.width, size.height, obj->getType() == GameObjectType::Slope,
+                    obj->m_baseColor ? obj->m_baseColor->m_defaultColorID : 0, obj->m_detailColor ? obj->m_detailColor->m_defaultColorID : 0 });
             }
             return entries;
         }

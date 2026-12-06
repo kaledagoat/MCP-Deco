@@ -27,6 +27,7 @@ namespace dm {
         Kind kind = Kind::Other;
         double w = 30, h = 30; // unscaled size in level units
         bool slope = false;
+        int defColor = 0, defDetail = 0; // channels used when the level sets none (e.g. 1004 Obj)
     };
 
     // A solid that isn't a whole grid block (a slope, half block, thin platform...): it's decorated as one object,

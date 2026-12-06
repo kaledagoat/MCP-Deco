@@ -569,6 +569,16 @@ namespace dm {
             if (!info.contains(o.id)) info[o.id] = infoFn ? infoFn(o.id) : ObjInfo {};
         }
 
+        // A piece left on its default colour uses its object's default channel (often 1004 Obj, which is black in some
+        // levels and white in others): store that channel so palette import brings the creator's colour along.
+        auto makePieceD = [&](LevelObject const& o, double u, double v, double baseRot) {
+            auto p = makePiece(o, u, v, baseRot);
+            auto const& in = info[o.id];
+            if (!p.color && in.defColor > 0) p.color = in.defColor;
+            if (!p.detail && in.defDetail > 0) p.detail = in.defDetail;
+            return p;
+        };
+
         // Blocks: whole blocks on the grid, everything else (slopes...) as shape anchors
         std::vector<Rect> solidRects;
         std::vector<ShapeAnchor> anchors;
@@ -666,7 +676,7 @@ namespace dm {
                     }
                     if (best >= 0) {
                         auto const& a = anchors[best];
-                        MotifPiece p = makePiece(o, blx, bly, a.rot);
+                        MotifPiece p = makePieceD(o, blx, bly, a.rot);
                         double rot = p.rot;
                         throughFlips(a, rot, p.fx, p.fy);
                         p.rot = round1(norm360(rot));
@@ -698,7 +708,7 @@ namespace dm {
                     double const r90 = std::fmod(r, 90.0);
                     if (std::fabs(dx) <= 3 && std::fabs(dy) <= 3 && (r90 < 1 || r90 > 89) && std::fabs(w - kGrid) <= 3 &&
                         std::fabs(h - kGrid) <= 3) {
-                        auto p = makePiece(o, 0, 0, 0);
+                        auto p = makePieceD(o, 0, 0, 0);
                         auto& e = blockFills[fillKey(p)];
                         e.first++;
                         e.second = p;
@@ -719,11 +729,11 @@ namespace dm {
                 }
                 if (best >= 0) {
                     auto const& f = kFrames[best];
-                    edgePieces[{ cx, cy, best }].push_back(makePiece(o, dx * f.tx + dy * f.ty, bestV, f.base));
+                    edgePieces[{ cx, cy, best }].push_back(makePieceD(o, dx * f.tx + dy * f.ty, bestV, f.base));
                     note(0, o);
                 }
                 else {
-                    cellPieces[{ cx, cy }].push_back(makePiece(o, dx, dy, 0));
+                    cellPieces[{ cx, cy }].push_back(makePieceD(o, dx, dy, 0));
                     note(2, o);
                 }
                 continue;
@@ -748,7 +758,7 @@ namespace dm {
                         bestDist = v;
                         kind = 1;
                         key = { bx, by, s };
-                        piece = makePiece(o, u, v, f.base);
+                        piece = makePieceD(o, u, v, f.base);
                     }
                     break;
                 }
@@ -764,7 +774,7 @@ namespace dm {
                     bestDist = dist;
                     kind = 2;
                     key = { bx, by, c };
-                    piece = makePiece(o, (o.x - vx) * f.tx + (o.y - vy) * f.ty, (o.x - vx) * f.nx + (o.y - vy) * f.ny, f.base);
+                    piece = makePieceD(o, (o.x - vx) * f.tx + (o.y - vy) * f.ty, (o.x - vx) * f.nx + (o.y - vy) * f.ny, f.base);
                 }
             }
             if (kind == 1) {
@@ -777,7 +787,7 @@ namespace dm {
             }
             else {
                 int px = static_cast<int>(std::floor(o.x / kPatch)), py = static_cast<int>(std::floor(o.y / kPatch));
-                patchPieces[{ px, py }].push_back(makePiece(o, o.x - (px * kPatch + kPatch / 2), o.y - (py * kPatch + kPatch / 2), 0));
+                patchPieces[{ px, py }].push_back(makePieceD(o, o.x - (px * kPatch + kPatch / 2), o.y - (py * kPatch + kPatch / 2), 0));
                 note(3, o);
                 bgMinX = std::min(bgMinX, o.x);
                 bgMaxX = std::max(bgMaxX, o.x);
