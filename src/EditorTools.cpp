@@ -303,7 +303,8 @@ namespace dm {
         }
 
         void splitSolids(std::vector<GameObject*> const& objs, std::vector<Rect>& gridRects, std::vector<ShapeAnchor>& anchors,
-            std::vector<GameObject*>* structure, std::vector<Rect>* strokes, std::vector<PlaceSpec>* spikes) {
+            std::vector<GameObject*>* structure, std::vector<Rect>* strokes, std::vector<PlaceSpec>* spikes,
+            std::vector<PlaceSpec>* strokeSpecs) {
             auto editor = LevelEditorLayer::get();
             auto const& byId = catalogById();
             for (auto obj : objs) {
@@ -363,6 +364,18 @@ namespace dm {
                 if (isStroke(slope, w, h)) {
                     // An outline stroke: not a block itself, but it walls in the cells it outlines.
                     if (strokes) strokes->push_back(toRect(obj->getObjectRect()));
+                    if (strokeSpecs) {
+                        PlaceSpec sp;
+                        sp.id = obj->m_objectID;
+                        sp.x = obj->getPositionX();
+                        sp.y = obj->getPositionY();
+                        sp.rotation = num(6, 0);
+                        sp.scaleX = sx;
+                        sp.scaleY = sy;
+                        sp.flipX = get(4) == "1";
+                        sp.flipY = get(5) == "1";
+                        strokeSpecs->push_back(sp);
+                    }
                     if (strokes && structure) structure->push_back(obj);
                     continue;
                 }

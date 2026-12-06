@@ -1583,6 +1583,49 @@ namespace dm {
                 }
             }
         }
+        // Strokes inside an eye (its corner pieces): copied with the eye's outline.
+        if (glowLayer) {
+            for (auto const& st : o.strokes) {
+                for (auto const& a : anchors) {
+                    if (!isFeature(a) || std::fabs(st.x - a.x) > kHalf + 1 || std::fabs(st.y - a.y) > kHalf + 1) continue;
+                    if (res.specs.size() >= o.limit) break;
+                    PlaceSpec c = st;
+                    c.noTouch = true;
+                    c.color = c.detailColor = 0;
+                    res.specs.push_back(c);
+                    res.styleOf.push_back(0);
+                    res.roleOf.push_back(10);
+                    break;
+                }
+            }
+        }
+        // Details inside the body from a reference, laid into this body's box (the mirror pass mirrors them).
+        if (glowLayer && !o.inside.empty() && !cells.empty()) {
+            double x0 = 1e18, x1 = -1e18, y0 = 1e18, y1 = -1e18;
+            for (auto const& [cx, cy] : cells) {
+                x0 = std::min(x0, cx * kGrid);
+                x1 = std::max(x1, cx * kGrid + kGrid);
+                y0 = std::min(y0, cy * kGrid);
+                y1 = std::max(y1, cy * kGrid + kGrid);
+            }
+            double const mx = (x0 + x1) / 2, my = (y0 + y1) / 2, hw = (x1 - x0) / 2, hh = (y1 - y0) / 2;
+            for (auto const& d : o.inside) {
+                if (res.specs.size() >= o.limit) break;
+                PlaceSpec c;
+                c.id = d.piece.id;
+                c.x = mx + d.nx * hw;
+                c.y = my + d.ny * hh;
+                c.rotation = norm360(d.piece.rot);
+                c.scaleX = d.piece.sx * hw;
+                c.scaleY = d.piece.sy * hw;
+                c.flipX = d.piece.fx;
+                c.flipY = d.piece.fy;
+                res.specs.push_back(c);
+                res.styleOf.push_back(0);
+                res.roleOf.push_back(11);
+            }
+        }
+
         // The structure's own spikes: a no-touch deco copy of each (the original gets hidden), so they take the colours
         // and the spike glow like the rest.
         if (glowLayer) {
@@ -1874,7 +1917,7 @@ namespace dm {
                         spec.hasZOrder = true;
                     }
                 }
-                else if (role == 7 || role == 10) {
+                else if (role == 7 || role == 10 || role == 11) {
                     spec.zLayer = t1;
                 }
                 else if (role == 8) {

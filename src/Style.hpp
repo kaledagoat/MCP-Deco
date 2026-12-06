@@ -151,6 +151,16 @@ namespace dm {
         std::function<double(int id)> spriteLength; // a piece's unscaled width (for sizing beams)
         // The structure's own spikes: each gets a no-touch deco copy (the original is hidden) with the spike glow.
         std::vector<PlaceSpec> spikes;
+        // The structure's outline strokes: those inside a feature (an eye's corner piece) are copied as its outline.
+        std::vector<PlaceSpec> strokes;
+        // Details inside the body from a reference: positions as fractions of the body's half size from its middle
+        // (nx, ny in -1..1), size relative to the reference body (scaled to this one), turned freely (not snapped).
+        struct InsideDetail {
+            MotifPiece piece;
+            double nx = 0, ny = 0;
+            bool outline = false;
+        };
+        std::vector<InsideDetail> inside;
         uint32_t seed = 1;
         Rect area;              // where background patches may go
         size_t limit = 3000;
@@ -167,7 +177,8 @@ namespace dm {
         std::vector<uint8_t> roleOf; // for each spec: 0 fill, 1 detail (edges, corners, slopes, on blocks), 2 background, 3 glow,
                                  // 4 inset ring (light), 5 inset ring (dark), 6 beam, 7 the structure's spike (deco copy),
                                  // 8 a feature's fill (a shape inside the body: eyes), 9 hot glow (yellow-white core),
-                                 // 10 a feature's outline (a copy of the player's own eye object)
+                                 // 10 a feature's outline (a copy of the player's own eye object), 11 a detail inside
+                                 // the body (from a reference)
         int droppedOutside = 0;      // details left out because they sat outside the structure
         int glowsPlaced = 0, ringsPlaced = 0, beamsPlaced = 0, spikesCopied = 0, features = 0;
         bool mirrored = false;
