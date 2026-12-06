@@ -1,0 +1,59 @@
+name: Attach build to release
+
+# Puts the .geode from an already finished "Build Geode Mod" run onto a GitHub release, so a release
+# never needs a second build. Runs when a release is published, or by hand for an existing release.
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag to attach the build to (for example v1.0.0)
+        required: true
+      run_id:
+        description: Build run to take the .geode from (leave empty for the newest successful build of the tag's commit)
+        required: false
+
+permissions:
+  contents: write
+  actions: read
+
+jobs:
+  attach:
+    name: Attach the .geode
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TAG: ${{ github.event.release.tag_name || inputs.tag }}
+      RUN_ID: ${{ inputs.run_id }}
+      DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+    steps:
+      - name: Find the build, download it and upload it to the release
+        run: |
+          sha=$(gh api "repos/$GH_REPO/commits/$TAG" --jq .sha)
+          if [ -z "$RUN_ID" ]; then
+            RUN_ID=$(gh run list --workflow multi-platform.yml --commit "$sha" --status success --limit 1 \
+              --json databaseId --jq '.[0].databaseId // empty')
+          fi
+          if [ -z "$RUN_ID" ]; then
+            # The tag's own commit may only have changed CI files (such commits skip the build). Then the
+            # newest successful build of the default branch is the same mod, if nothing else changed since.
+            read -r cand cand_sha < <(gh run list --workflow multi-platform.yml --branch "$DEFAULT_BRANCH" \
+              --status success --limit 1 --json databaseId,headSha --jq '.[0] // empty | "\(.databaseId) \(.headSha)"') || true
+            if [ -n "$cand" ]; then
+              cmp=$(gh api "repos/$GH_REPO/compare/$cand_sha...$sha" \
+                --jq '"\(.status) \([.files[].filename | select(startswith(".github/") | not)] | length)"')
+              case "$cmp" in
+                "identical 0"|"ahead 0") RUN_ID=$cand ;;
+              esac
+            fi
+          fi
+          if [ -z "$RUN_ID" ]; then
+            echo "::error::No successful build of $TAG ($sha) yet. Let Build Geode Mod finish, then run this again."
+            exit 1
+          fi
+          echo "Taking the .geode from build run $RUN_ID for $TAG ($sha)"
+          gh run download "$RUN_ID" -n "Build Output" -D out
+          ls -la out
+          gh release upload "$TAG" out/*.geode --clobber

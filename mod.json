@@ -1,0 +1,33 @@
+{
+	"geode": "6.1.0",
+	"gd": {
+		"win": "2.2091"
+	},
+	"id": "starryprojection-dev.deco-mcp",
+	"name": "Deco MCP",
+	"version": "v1.0.0",
+	"developer": "StarryProjection Dev",
+	"description": "Lets an AI app (Claude, or a local model) decorate in the level editor through MCP.",
+	"tags": ["editor", "utility", "developer"],
+	"settings": {
+		"enabled": {
+			"type": "bool",
+			"name": "Run the MCP server",
+			"description": "Lets MCP apps on this computer (and only this computer) work in the level editor.",
+			"default": true
+		},
+		"port": {
+			"type": "int",
+			"name": "Port",
+			"description": "The server is at <cy>http://127.0.0.1:PORT/mcp</c>. Change it if another program already uses this port.",
+			"default": 47823,
+			"min": 1024,
+			"max": 65535,
+			"control": {
+				"arrows": false,
+				"slider": false,
+				"input": true
+			}
+		}
+	}
+}
