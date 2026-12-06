@@ -946,7 +946,7 @@ namespace dm {
         o.mirror = boolArg(args, "mirror", true);
         o.spikes = spikes;
         o.beams = part("beams", true);
-        if (!boolArg(args, "inset", true)) o.insetScales.clear();
+        if (!boolArg(args, "inset", true)) o.insetDepths.clear();
         {
             std::string infoError;
             auto info = objectInfo(infoError, true);

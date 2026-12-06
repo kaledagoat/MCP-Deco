@@ -135,8 +135,9 @@ namespace dm {
         std::map<std::string, std::vector<MotifPiece>> userGlows; // a list per part: stacked glows (core + halo)
         std::function<bool(int id)> isSpike; // details that get the "spike" glow (glows.json) on themselves
         double snapStep = 7.5; // outlines and details: positions on this grid, rotations on 90 degrees
-        // Inset rings: the fill piece again at these scales on each block / slope, inside the fill (a carved bevel).
-        std::vector<double> insetScales { 0.75, 0.5 };
+        // Body bevel: the fill again, inset this far (units) from the body's outline, light then dark in turn: a thin
+        // light line runs round the body just inside its edge (a carved panel).
+        std::vector<double> insetDepths { 3, 6 };
         // Mirror: when the structure is left-right symmetric, decorate the left half and mirror it onto the right.
         bool mirror = true;
         // Beams: thin vertical lines behind the structure (B2), every beamStep units, as tall as it.

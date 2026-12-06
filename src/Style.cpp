@@ -1365,14 +1365,23 @@ namespace dm {
                 for (auto const& [cx, cy] : cells) {
                     put(p, centerOf(cx), centerOf(cy), p.rot, p.fx, p.fy, blockStyle);
                     res.blocksFilled++;
-                    // Inset rings: the fill again, smaller, light and dark in turn (a carved bevel), layered mode only.
+                    // Body bevel: the fill again, inset from the body's outline (not each cell's), light then dark, so
+                    // the whole body reads as one carved panel. Each cell's piece is shrunk only on sides where the
+                    // body ends (no block next to it), so neighbouring pieces meet and the inset follows the outline,
+                    // around the eyes too.
                     if (glowLayer) {
-                        for (size_t k = 0; k < o.insetScales.size(); ++k) {
+                        bool const openL = !solids.has(cx - 1, cy), openR = !solids.has(cx + 1, cy);
+                        bool const openD = !solids.has(cx, cy - 1), openU = !solids.has(cx, cy + 1);
+                        for (size_t k = 0; k < o.insetDepths.size(); ++k) {
+                            double const d = o.insetDepths[k];
+                            double const x0 = cx * kGrid + (openL ? d : 0), x1 = cx * kGrid + kGrid - (openR ? d : 0);
+                            double const y0 = cy * kGrid + (openD ? d : 0), y1 = cy * kGrid + kGrid - (openU ? d : 0);
+                            if (x1 - x0 < 1 || y1 - y0 < 1) continue;
                             MotifPiece q = p;
-                            q.sx = p.sx * o.insetScales[k];
-                            q.sy = p.sy * o.insetScales[k];
+                            q.sx = p.sx * (x1 - x0) / kGrid;
+                            q.sy = p.sy * (y1 - y0) / kGrid;
                             size_t const before = res.specs.size();
-                            put(q, centerOf(cx), centerOf(cy), p.rot, p.fx, p.fy, blockStyle);
+                            put(q, (x0 + x1) / 2, (y0 + y1) / 2, p.rot, p.fx, p.fy, blockStyle);
                             if (res.specs.size() == before) break;
                             res.roleOf.back() = static_cast<uint8_t>(k % 2 == 0 ? 4 : 5);
                             res.ringsPlaced++;
@@ -1809,7 +1818,7 @@ namespace dm {
                 }
                 else if (role == 4 || role == 5) {
                     spec.zLayer = b1;
-                    spec.zOrder = 1 + static_cast<int>(std::round(10 * (1 - spec.scaleX))); // smaller rings on top
+                    spec.zOrder = role == 4 ? 1 : 2; // the light rim under the dark inner panel
                     spec.hasZOrder = true;
                 }
                 else if (role == 6) {
