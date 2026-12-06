@@ -269,6 +269,7 @@ namespace dm {
                 "corners": {"type": "boolean", "description": "Outer corners (default true)."},
                 "on_blocks": {"type": "boolean", "description": "Pieces on the blocks' faces (default false)."},
                 "background": {"type": "boolean", "description": "Background pieces in empty space around them (default true)."},
+                "fill": {"type": "boolean", "description": "First fill every block and slope with the style's fill piece so the structure is one solid mass, then add the details on top (default true)."},
                 "slopes": {"type": "boolean", "description": "Slopes and other solids that aren't whole blocks (half blocks, thin platforms), each with motifs learned around solids of the same shape, turned and flipped to match (default true)."}
               }},
               "density": {"type": "number", "description": "How much to decorate: 1 = as much as the creators did, 0.5 = half, up to 3."},

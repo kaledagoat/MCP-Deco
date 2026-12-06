@@ -341,6 +341,8 @@ namespace dm {
             for (auto const& [key, set] : s.shapes) shapes[key] = static_cast<int>(set.motifs.size());
             motifs["slopes_and_shapes"] = shapes;
             o["motifs"] = motifs;
+            o["block_fill"] = s.blockFill.id ? matjson::Value(s.blockFill.id) : matjson::Value();
+            o["slope_and_shape_fills"] = static_cast<int>(s.shapeFills.size());
             o["palette_channels"] = static_cast<int>(s.palette.size());
             return o;
         }
@@ -817,6 +819,7 @@ namespace dm {
         o.shapes = part("slopes", true);
         o.density = std::clamp(numArg(args, "density", 1.0), 0.05, 3.0);
         o.consistent = boolArg(args, "consistent", true);
+        o.fill = part("fill", true);
         o.seed = static_cast<uint32_t>(intArg(args, "seed", static_cast<int>(std::random_device {}() & 0x7fffffff)));
         o.area = bg;
         o.limit = static_cast<size_t>(std::clamp(intArg(args, "limit", static_cast<int>(kDefaultLimit)), 1, static_cast<int>(kMaxLimit)));
@@ -932,6 +935,9 @@ namespace dm {
         counts["on_blocks"] = applied.cellsDecorated;
         counts["background_patches"] = applied.patchesDecorated;
         counts["slopes_and_shapes"] = applied.shapesDecorated;
+        counts["blocks_filled"] = applied.blocksFilled;
+        counts["slopes_and_shapes_filled"] = applied.shapesFilled;
+        if (!applied.shapesWithoutFill.empty()) extra["shapes_without_fill"] = fmt::format("{}", fmt::join(applied.shapesWithoutFill, ", "));
         if (!applied.shapesWithoutMotifs.empty()) {
             extra["shapes_without_style_motifs"] = fmt::format("{} (none of these styles decorated a solid of that shape)", fmt::join(applied.shapesWithoutMotifs, ", "));
         }

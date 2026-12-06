@@ -96,6 +96,10 @@ namespace dm {
         std::vector<ColorChannel> palette; // effective colours (after colour triggers near the start)
         MotifSet top, side, bottom, corner, interior, background;
         std::map<std::string, MotifSet> shapes; // per shape key (slopes and other non-grid solids)
+        // The piece the creator filled whole blocks with (centred, block-sized), and per shape (a slope-shaped fill,
+        // in the shape's own frame). id 0 = none found.
+        MotifPiece blockFill;
+        std::map<std::string, MotifPiece> shapeFills;
         matjson::Value usage = matjson::Value::object();     // which objects / layers / colours each role uses
         matjson::Value animation = matjson::Value::object(); // trigger habits
     };
@@ -115,6 +119,7 @@ namespace dm {
         bool edges = true, corners = true, interior = false, background = true, shapes = true;
         double density = 1.0;   // scales how much gets decorated (1 = as much as the creator did)
         bool consistent = true; // one motif per part (top, sides, bottom, corners, each shape) across the target
+        bool fill = true;       // first fill every block and slope with the style's fill piece, then the details
         uint32_t seed = 1;
         Rect area;              // where background patches may go
         size_t limit = 3000;
@@ -123,6 +128,8 @@ namespace dm {
     struct ApplyResult {
         std::vector<PlaceSpec> specs;
         int edgesDecorated = 0, cornersDecorated = 0, cellsDecorated = 0, patchesDecorated = 0, shapesDecorated = 0;
+        int blocksFilled = 0, shapesFilled = 0;
+        std::set<std::string> shapesWithoutFill;
         std::set<std::string> shapesWithoutMotifs; // shapes in the target none of the styles has deco for
         std::set<int> channels; // colour channels the placed pieces use (to import the palette)
         std::vector<int> styleOf; // for each spec, which of the given styles it came from

@@ -603,6 +603,21 @@ namespace dm {
         }
         std::map<int, std::vector<MotifPiece>> shapePieces; // anchor index -> pieces in its frame
 
+        // Fill pieces: centred on a block (or shape) and the same size as it. Counted, not kept in the motifs.
+        auto fillKey = [](MotifPiece const& p) {
+            char buf[96];
+            std::snprintf(buf, sizeof buf, "%d:%d:%d:%d:%d:%d:%d", p.id, p.color, p.detail, p.zLayer,
+                static_cast<int>(std::lround(norm360(p.rot) / 90)) % 4, p.fx ? 1 : 0, p.fy ? 1 : 0);
+            return std::string(buf);
+        };
+        std::map<std::string, std::pair<int, MotifPiece>> blockFills;
+        std::map<std::string, std::map<std::string, std::pair<int, MotifPiece>>> shapeFillCounts;
+        auto sizeOf = [&](LevelObject const& o, double& w, double& h) {
+            auto const& in = info[o.id];
+            w = in.w * std::fabs(o.scaleX);
+            h = in.h * std::fabs(o.scaleY);
+        };
+
         // Every decoration piece goes to its nearest anchor: a block edge, an outer corner, a block it sits on,
         // or (away from blocks) a background patch.
         std::map<std::tuple<int, int, int>, std::vector<MotifPiece>> edgePieces;   // (cx, cy, side)
@@ -649,6 +664,19 @@ namespace dm {
                         double rot = p.rot;
                         throughFlips(a, rot, p.fx, p.fy);
                         p.rot = round1(norm360(rot));
+                        double w, h;
+                        sizeOf(o, w, h);
+                        double const r90 = std::fmod(norm360(p.rot), 90.0);
+                        bool const turned = std::lround(norm360(p.rot) / 90) % 2 == 1;
+                        if (turned) std::swap(w, h);
+                        if (std::fabs(blx) <= 3 && std::fabs(bly) <= 3 && (r90 < 1 || r90 > 89) &&
+                            std::fabs(w - 2 * a.hw) <= 4 && std::fabs(h - 2 * a.hh) <= 4) {
+                            auto& e = shapeFillCounts[a.shape][fillKey(p)];
+                            e.first++;
+                            e.second = p;
+                            e.second.u = e.second.v = 0;
+                            continue;
+                        }
                         shapePieces[best].push_back(p);
                         note(0, o);
                         continue;
@@ -657,6 +685,20 @@ namespace dm {
             }
 
             if (solids.has(cx, cy)) {
+                {
+                    double w, h;
+                    sizeOf(o, w, h);
+                    double const r = norm360(o.rotation);
+                    double const r90 = std::fmod(r, 90.0);
+                    if (std::fabs(dx) <= 3 && std::fabs(dy) <= 3 && (r90 < 1 || r90 > 89) && std::fabs(w - kGrid) <= 3 &&
+                        std::fabs(h - kGrid) <= 3) {
+                        auto p = makePiece(o, 0, 0, 0);
+                        auto& e = blockFills[fillKey(p)];
+                        e.first++;
+                        e.second = p;
+                        continue;
+                    }
+                }
                 // On a block: near an exposed edge it belongs to that edge, otherwise to the block itself.
                 int best = -1;
                 double bestV = -1e9;
@@ -794,6 +836,29 @@ namespace dm {
         style.corner = finish(cornerBank, kKeepCornerMotifs, corners, static_cast<int>(cornerPieces.size()));
         style.interior = finish(cellBank, kKeepInteriorMotifs, static_cast<int>(solids.size()), static_cast<int>(cellPieces.size()));
 
+        // Fills: the creator's most used one, if they used one at all
+        {
+            int bestN = 0;
+            for (auto const& [k, e] : blockFills) {
+                if (e.first > bestN) {
+                    bestN = e.first;
+                    style.blockFill = e.second;
+                }
+            }
+            if (bestN < 3) style.blockFill = MotifPiece {};
+            for (auto const& [shape, fills] : shapeFillCounts) {
+                int n = 0;
+                MotifPiece pick;
+                for (auto const& [k, e] : fills) {
+                    if (e.first > n) {
+                        n = e.first;
+                        pick = e.second;
+                    }
+                }
+                if (n >= 2) style.shapeFills[shape] = pick;
+            }
+        }
+
         // Shapes: one bank per shape key
         {
             std::map<std::string, MotifBank> banks;
@@ -899,6 +964,10 @@ namespace dm {
         for (auto const& [key, set] : s.shapes) shapes[key] = setJson(set);
         motifs["shapes"] = shapes;
         o["motifs"] = motifs;
+        if (s.blockFill.id) o["block_fill"] = pieceJson(s.blockFill);
+        auto fills = matjson::Value::object();
+        for (auto const& [key, p] : s.shapeFills) fills[key] = pieceJson(p);
+        o["shape_fills"] = fills;
         o["usage"] = s.usage;
         o["animation"] = s.animation;
         return o;
@@ -940,6 +1009,16 @@ namespace dm {
         setFrom(m["corner"], s.corner);
         setFrom(m["on_blocks"], s.interior);
         setFrom(m["background"], s.background);
+        s.blockFill = MotifPiece {};
+        if (o.contains("block_fill")) pieceFrom(o["block_fill"], s.blockFill);
+        s.shapeFills.clear();
+        if (o["shape_fills"].isObject()) {
+            for (auto const& field : o["shape_fills"]) {
+                auto key = field.getKey();
+                MotifPiece p;
+                if (key && pieceFrom(field, p)) s.shapeFills[*key] = p;
+            }
+        }
         s.shapes.clear();
         if (m["shapes"].isObject()) {
             for (auto const& field : m["shapes"]) {
@@ -1002,6 +1081,18 @@ namespace dm {
         rates["background_patches"] = rate(s.background);
         for (auto const& [key, set] : s.shapes) rates[key] = rate(set);
         o["how_much_is_decorated"] = rates;
+        auto fillJson = [&](MotifPiece const& p) {
+            auto f = matjson::Value::object();
+            f["id"] = p.id;
+            f["sprite"] = spriteName ? spriteName(p.id) : std::string();
+            if (p.color) f["color"] = p.color;
+            if (p.zLayer) f["z_layer"] = zLayerName(p.zLayer);
+            return f;
+        };
+        auto fills = matjson::Value::object();
+        if (s.blockFill.id) fills["blocks"] = fillJson(s.blockFill);
+        for (auto const& [key, p] : s.shapeFills) fills[key] = fillJson(p);
+        o["fills"] = fills;
 
         // Usage with sprite names
         auto usage = matjson::Value::object();
@@ -1172,6 +1263,66 @@ namespace dm {
         std::vector<std::pair<int, int>> cells;
         solids.forEach([&](int cx, int cy) { cells.push_back({ cx, cy }); });
         std::sort(cells.begin(), cells.end());
+
+        // Layer 1: fill every block and slope with one fill piece (the first style that has one), so the structure
+        // reads as one solid mass; the details go on top of it.
+        if (o.fill) {
+            auto put = [&](MotifPiece const& p, double x, double y, double rot, bool fx, bool fy, int style) {
+                if (res.specs.size() >= o.limit) {
+                    res.truncated = true;
+                    return;
+                }
+                PlaceSpec spec;
+                spec.id = p.id;
+                spec.x = x;
+                spec.y = y;
+                spec.rotation = norm360(rot);
+                spec.scaleX = p.sx;
+                spec.scaleY = p.sy;
+                spec.flipX = fx;
+                spec.flipY = fy;
+                spec.color = p.color;
+                spec.detailColor = p.detail;
+                spec.zLayer = p.zLayer;
+                spec.zOrder = p.zOrder;
+                spec.hasZOrder = p.hasZOrder;
+                spec.noTouch = p.noTouch;
+                if (p.color) res.channels.insert(p.color);
+                if (p.detail) res.channels.insert(p.detail);
+                res.specs.push_back(std::move(spec));
+                res.styleOf.push_back(style);
+            };
+            int blockStyle = -1;
+            for (int i = 0; i < static_cast<int>(styles.size()) && blockStyle < 0; ++i) {
+                if (styles[i]->blockFill.id) blockStyle = i;
+            }
+            if (blockStyle >= 0) {
+                auto const& p = styles[blockStyle]->blockFill;
+                for (auto const& [cx, cy] : cells) {
+                    put(p, centerOf(cx), centerOf(cy), p.rot, p.fx, p.fy, blockStyle);
+                    res.blocksFilled++;
+                }
+            }
+            for (auto const& a : anchors) {
+                if (detailOfBlocks(a, solids)) continue;
+                int fs = -1;
+                for (int i = 0; i < static_cast<int>(styles.size()) && fs < 0; ++i) {
+                    if (styles[i]->shapeFills.contains(a.shape)) fs = i;
+                }
+                if (fs < 0) {
+                    res.shapesWithoutFill.insert(a.shape);
+                    continue;
+                }
+                auto const& p = styles[fs]->shapeFills.at(a.shape);
+                double x, y;
+                toWorld(a, p.u, p.v, x, y);
+                double rot = p.rot;
+                bool fx = p.fx, fy = p.fy;
+                throughFlips(a, rot, fx, fy);
+                put(p, x, y, a.rot + rot, fx, fy, fs);
+                res.shapesFilled++;
+            }
+        }
 
         if (o.edges) {
             Pool pools[4] = { poolOf(styles, &Style::top, true), poolOf(styles, &Style::side, true),
