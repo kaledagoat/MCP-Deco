@@ -57,6 +57,19 @@ namespace dm {
         constexpr double kShapeReach = 24; // how far outside a shape anchor a piece still belongs to it
         constexpr double kDeg = 3.14159265358979 / 180.0;
 
+        // A non-slope shape that touches whole blocks (an outline stroke, a trim piece) is a detail of those blocks,
+        // not a structure of its own: it isn't decorated by itself and doesn't take their deco.
+        bool detailOfBlocks(ShapeAnchor const& a, CellSet const& solids) {
+            if (a.shape.starts_with("slope")) return false;
+            double const r = std::max(a.hw, a.hh) + 2;
+            for (int cx = cellOf(a.x - r); cx <= cellOf(a.x + r); ++cx) {
+                for (int cy = cellOf(a.y - r); cy <= cellOf(a.y + r); ++cy) {
+                    if (solids.has(cx, cy)) return true;
+                }
+            }
+            return false;
+        }
+
         // World offset -> the anchor's own frame (rotation undone, then its flips).
         void toLocal(ShapeAnchor const& a, double dx, double dy, double& lx, double& ly) {
             double const c = std::cos(a.rot * kDeg), s = std::sin(a.rot * kDeg);
@@ -576,6 +589,7 @@ namespace dm {
             solidRects.push_back({ o.x - w / 2, o.y - h / 2, o.x + w / 2, o.y + h / 2 });
         }
         CellSet solids = CellSet::fromRects(solidRects);
+        std::erase_if(anchors, [&](ShapeAnchor const& a) { return detailOfBlocks(a, solids); });
 
         // Shape anchors by the cells they reach, to find the ones near a piece quickly
         std::unordered_map<int64_t, std::vector<int>> anchorCells;
@@ -1198,6 +1212,7 @@ namespace dm {
         if (o.shapes) {
             std::map<std::string, Pool> pools;
             for (auto const& a : anchors) {
+                if (detailOfBlocks(a, solids)) continue;
                 auto it = pools.find(a.shape);
                 if (it == pools.end()) {
                     Pool pool;
