@@ -305,7 +305,7 @@ namespace dm {
           },
           {
             "name": "plan_deco",
-            "title": "Plan a styled decoration (brief)",
+            "title": "Plan a styled decoration: the brief",
             "description": "Dry run of decorate_with_style with the same arguments: changes nothing, and returns a full brief of what it would do - the structure it sees (blocks, eyes, spikes, symmetry), every layer with its pieces, every colour channel (hex, blending, opacity, which copy which), the glow on each part, and the pulse triggers (channel, colour, fade in/hold/fade out, spacing). Expand a short request into this brief, show it to the player, edit editable_brief as they say, then call decorate_with_style with brief = the edited editable_brief.",
             "inputSchema": {"type": "object", "properties": {
               "styles": {"type": "array", "items": {"type": "string"}, "description": "Style names to use."},
