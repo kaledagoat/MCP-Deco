@@ -67,6 +67,9 @@ namespace dm {
                 if (frame.empty() || frame.starts_with("edit_e")) continue; // triggers
                 auto obj = GameObject::createWithKey(id);
                 if (!obj) continue;
+                // createWithKey leaves m_objectType at its default (Solid); customSetup is where the game gives each
+                // object its real type (deco, hazard, ...), as it does for objects placed in a level.
+                obj->customSetup();
                 auto size = obj->getContentSize();
                 entries.push_back({ id, frame, kindOf(obj), size.width, size.height });
             }
