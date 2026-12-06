@@ -1271,6 +1271,13 @@ namespace dm {
 
         // Layered: the motifs' glow is left out here; the glow layer at the end puts one glow per part.
         bool const glowLayer = o.layered && static_cast<bool>(o.pieceKind);
+        // A shape walled in by blocks on all four sides is a feature (an eye).
+        auto isFeature = [&](ShapeAnchor const& a) {
+            bool const turned = std::fmod(std::fabs(a.rot), 180.0) > 45 && std::fmod(std::fabs(a.rot), 180.0) < 135;
+            double const hw = turned ? a.hh : a.hw, hh = turned ? a.hw : a.hh;
+            return solids.has(cellOf(a.x - hw - kHalf), cellOf(a.y)) && solids.has(cellOf(a.x + hw + kHalf), cellOf(a.y)) &&
+                solids.has(cellOf(a.x), cellOf(a.y - hh - kHalf)) && solids.has(cellOf(a.x), cellOf(a.y + hh + kHalf));
+        };
         auto isGlow = [&](int id) { return glowLayer && o.pieceKind(id) == 2; };
         int stampRole = 1; // 1 detail, 2 background (set before the background pass)
         auto stamp = [&](Picked const& picked, double ax, double ay, Frame const& f) {
@@ -1416,14 +1423,9 @@ namespace dm {
                 put(p, x, y, a.rot + rot, fx, fy, fs);
                 res.shapesFilled++;
                 // A shape walled in by blocks on all four sides is a feature (an eye): it's filled in the bright colour.
-                if (glowLayer) {
-                    bool const turned = std::fmod(std::fabs(a.rot), 180.0) > 45 && std::fmod(std::fabs(a.rot), 180.0) < 135;
-                    double const hw = turned ? a.hh : a.hw, hh = turned ? a.hw : a.hh;
-                    if (solids.has(cellOf(a.x - hw - kHalf), cellOf(a.y)) && solids.has(cellOf(a.x + hw + kHalf), cellOf(a.y)) &&
-                        solids.has(cellOf(a.x), cellOf(a.y - hh - kHalf)) && solids.has(cellOf(a.x), cellOf(a.y + hh + kHalf))) {
-                        res.roleOf.back() = 8;
-                        res.features++;
-                    }
+                if (glowLayer && isFeature(a)) {
+                    res.roleOf.back() = 8;
+                    res.features++;
                 }
             }
         }
@@ -1591,7 +1593,10 @@ namespace dm {
             std::set<int> usedGlow;
             auto glowFor = [&](std::string const& key, std::vector<std::pair<MotifSet const*, int>> const& sets, bool centreAlong)
                 -> std::optional<GlowSet> {
-                if (auto u = o.userGlows.find(key); u != o.userGlows.end() && !u->second.empty()) return GlowSet { u->second, 0 };
+                if (auto u = o.userGlows.find(key); u != o.userGlows.end()) {
+                    if (u->second.empty()) return std::nullopt; // [] in glows.json: no glow on this part
+                    return GlowSet { u->second, 0 };
+                }
                 struct Cand {
                     MotifPiece piece;
                     int style = 0;
@@ -1649,7 +1654,7 @@ namespace dm {
                 spec.noTouch = p.noTouch;
                 res.specs.push_back(std::move(spec));
                 res.styleOf.push_back(style);
-                res.roleOf.push_back(3);
+                res.roleOf.push_back(p.hot ? 9 : 3);
                 res.glowsPlaced++;
             };
             // A stack in a frame (edges / corners): u along, v outward.
@@ -1696,8 +1701,31 @@ namespace dm {
             }
             if (o.shapes) {
                 std::map<std::string, std::optional<GlowSet>> perShape;
+                std::optional<GlowSet> featureGlow;
+                bool featureLooked = false;
                 for (auto const& a : anchors) {
                     if (detailOfBlocks(a, solids)) continue;
+                    // A feature (eye) gets the "feature" stack: its own glow, the only round glow on the piece.
+                    if (isFeature(a)) {
+                        if (!featureLooked) {
+                            featureLooked = true;
+                            if (auto u = o.userGlows.find("feature"); u != o.userGlows.end() && !u->second.empty()) {
+                                featureGlow = GlowSet { u->second, 0 };
+                                res.glowOf["feature"] = u->second[0].id;
+                            }
+                        }
+                        if (featureGlow) {
+                            for (auto const& p : featureGlow->pieces) {
+                                double x, y;
+                                toWorld(a, p.u, p.v, x, y);
+                                double rot = p.rot;
+                                bool fx = p.fx, fy = p.fy;
+                                throughFlips(a, rot, fx, fy);
+                                putGlow(p, featureGlow->style, x, y, a.rot + rot, fx, fy);
+                            }
+                            continue;
+                        }
+                    }
                     auto it = perShape.find(a.shape);
                     if (it == perShape.end()) {
                         std::vector<std::pair<MotifSet const*, int>> sets;
@@ -1805,8 +1833,12 @@ namespace dm {
                     spec.zOrder = 0;
                     spec.hasZOrder = true;
                 }
-                else if (role == 3) {
+                else if (role == 3 || role == 9) {
                     spec.zLayer = t2;
+                    if (role == 9) {
+                        spec.zOrder = 5; // the hot core over the coloured glow
+                        spec.hasZOrder = true;
+                    }
                 }
                 else if (role == 7) {
                     spec.zLayer = t1;

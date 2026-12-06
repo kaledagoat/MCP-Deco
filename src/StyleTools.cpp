@@ -905,6 +905,7 @@ namespace dm {
             p.sy = field["scale_y"].asDouble().unwrapOr(field["scale"].asDouble().unwrapOr(1));
             p.color = static_cast<int>(field["color"].asInt().unwrapOr(0));
             p.detail = static_cast<int>(field["detail_color"].asInt().unwrapOr(0));
+            p.hot = field["hot"].asBool().unwrapOr(false);
             if (field.contains("z_layer")) zLayerFromName(field["z_layer"].asString().unwrapOr("default"), p.zLayer);
             if (field.contains("z_order")) {
                 p.zOrder = static_cast<int>(field["z_order"].asInt().unwrapOr(0));
@@ -940,7 +941,7 @@ namespace dm {
                         if (auto p = pieceOf(item); p.id > 0) stack.push_back(p);
                     }
                 }
-                if (!stack.empty()) o.userGlows[*key] = stack;
+                o.userGlows[*key] = stack; // an empty list turns that part's glow off
             }
         }
         o.mirror = boolArg(args, "mirror", true);
@@ -1261,9 +1262,11 @@ namespace dm {
                         }
                     }
                 };
-                int outline = 0, detail = 0, glow = 0, beam = 0, ring = 0;
+                int outline = 0, detail = 0, glow = 0, beam = 0, ring = 0, hot = 0;
                 if (base && (outline = freeChannel()) && (detail = freeChannel()) && (glow = freeChannel()) && (beam = freeChannel()) &&
-                    (ring = freeChannel())) {
+                    (ring = freeChannel()) && (hot = freeChannel())) {
+                    // The hot core of a glow (eyes): yellow fading to white, additive, on top of the coloured glow.
+                    setChannelColor(editor, hot, cocos2d::ccColor3B { 255, 236, 170 }, true, 1.0f);
                     setChannelColor(editor, base, rgb, false, 1.0f);
                     copyOf(outline, false, 0.4f);
                     copyOf(detail, false, 0.65f);
@@ -1284,7 +1287,8 @@ namespace dm {
                         case 5: sp.color = fillChannel; break;
                         case 6: sp.color = beam; break;
                         case 7: sp.color = detail; break;
-                        case 8: sp.color = base; break;
+                        case 8: sp.color = fillChannel; break; // eyes: dark, lit by their glows
+                        case 9: sp.color = hot; break;
                         default: break;
                         }
                     }
@@ -1296,6 +1300,7 @@ namespace dm {
                     v["glow"] = glow;
                     v["beams"] = beam;
                     v["ring_light"] = ring;
+                    v["hot_core"] = hot;
                     v["note"] = "All copy the base channel: change or pulse the base to recolour the whole piece.";
                     extra["color_family"] = v;
                     familyDone = true;

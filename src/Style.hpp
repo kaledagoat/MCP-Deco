@@ -73,6 +73,7 @@ namespace dm {
         int color = 0, detail = 0, zLayer = 0, zOrder = 0;
         bool hasZOrder = false;
         bool noTouch = false; // a solid/hazard the creator used as decoration
+        bool hot = false;     // glows.json: a hot glow (the yellow-white core colour, not the glow colour)
     };
 
     struct Motif {
@@ -162,7 +163,7 @@ namespace dm {
         std::vector<int> styleOf; // for each spec, which of the given styles it came from
         std::vector<uint8_t> roleOf; // for each spec: 0 fill, 1 detail (edges, corners, slopes, on blocks), 2 background, 3 glow,
                                  // 4 inset ring (light), 5 inset ring (dark), 6 beam, 7 the structure's spike (deco copy),
-                                 // 8 a feature's fill (a shape inside the body: eyes)
+                                 // 8 a feature's fill (a shape inside the body: eyes), 9 hot glow (yellow-white core)
         int droppedOutside = 0;      // details left out because they sat outside the structure
         int glowsPlaced = 0, ringsPlaced = 0, beamsPlaced = 0, spikesCopied = 0, features = 0;
         bool mirrored = false;
