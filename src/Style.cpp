@@ -3,6 +3,7 @@
 #include "ObjectString.hpp"
 
 #include <algorithm>
+#include <climits>
 #include <cmath>
 #include <cstdio>
 #include <map>
@@ -1683,6 +1684,97 @@ namespace dm {
                         p.push_back({ mx + 17 * s * std::cos(a), my + 17 * s * std::sin(a) });
                     }
                     path(p, true);
+                } else if (name == "inset_frame") {
+                    // a 3D-line frame tracing the whole outline, d units inside (runs of edge, corners joined)
+                    double const d = 4 * s;
+                    for (int side = 0; side < 4; ++side) {
+                        int const nx = side == 1 ? 1 : side == 3 ? -1 : 0, ny = side == 0 ? 1 : side == 2 ? -1 : 0;
+                        int const tx = side == 0 ? 1 : side == 2 ? -1 : 0, ty = side == 1 ? -1 : side == 3 ? 1 : 0;
+                        auto exposed = [&](int x, int y) { return solids.has(x, y) && !solids.has(x + nx, y + ny); };
+                        for (auto const& [cx, cy] : cells) {
+                            if (!exposed(cx, cy) || exposed(cx - tx, cy - ty)) continue;
+                            int ex = cx, ey = cy;
+                            while (exposed(ex + tx, ey + ty)) {
+                                ex += tx;
+                                ey += ty;
+                            }
+                            // edge run from the start cell's start corner to the end cell's end corner
+                            double const sx0 = centerOf(cx) + nx * kHalf - tx * kHalf, sy0 = centerOf(cy) + ny * kHalf - ty * kHalf;
+                            double const ex0 = centerOf(ex) + nx * kHalf + tx * kHalf, ey0 = centerOf(ey) + ny * kHalf + ty * kHalf;
+                            // a corner where the body goes on (concave) pushes the line out by d, an outer corner pulls it in
+                            double const ks = solids.has(cx - tx, cy - ty) ? -1 : 1, ke = solids.has(ex + tx, ey + ty) ? 1 : -1;
+                            seg(sx0 + tx * d * ks - nx * d, sy0 + ty * d * ks - ny * d, ex0 + tx * d * ke - nx * d, ey0 + ty * d * ke - ny * d);
+                        }
+                    }
+                } else if (name == "gate" || name == "windows" || name == "pillars" || name == "ledges") {
+                    // castle details: an arched gate in the bottom cell on the middle line, round windows in the other
+                    // cells (with a soft glow), pillar lines between bottom cells, a ledge line across tower cells
+                    int lowest = 1 << 30;
+                    for (auto const& [cx, cy] : cells) lowest = std::min(lowest, cy);
+                    int gateCx = INT_MIN;
+                    for (auto const& [cx, cy] : cells) {
+                        if (cy == lowest && std::fabs(centerOf(cx) - mx) < 1) gateCx = cx;
+                    }
+                    auto glowAt = [&](double x, double y, double scale) {
+                        if (res.specs.size() >= o.limit) return;
+                        PlaceSpec c;
+                        c.id = 1888;
+                        c.x = x;
+                        c.y = y;
+                        c.scaleX = c.scaleY = scale;
+                        c.noTouch = true;
+                        res.specs.push_back(c);
+                        res.styleOf.push_back(0);
+                        res.roleOf.push_back(3);
+                    };
+                    auto arcPts = [&](double cx, double cy, double r, double a0, double a1, int n) {
+                        std::vector<std::pair<double, double>> p;
+                        for (int i = 0; i <= n; ++i) {
+                            double const a = (a0 + (a1 - a0) * i / n) * 3.14159265358979 / 180.0;
+                            p.push_back({ cx + r * std::cos(a), cy + r * std::sin(a) });
+                        }
+                        return p;
+                    };
+                    bool featureCell = false;
+                    auto inFeature = [&](int cx, int cy) {
+                        for (auto const& a : anchors) {
+                            if (std::fabs(a.x - centerOf(cx)) < kHalf && std::fabs(a.y - centerOf(cy)) < kHalf) return true;
+                        }
+                        return false;
+                    };
+                    (void)featureCell;
+                    if (name == "gate" && gateCx != INT_MIN) {
+                        double const gx = centerOf(gateCx), by = lowest * kGrid + 4 * s, ay = centerOf(lowest) - 2 * s;
+                        seg(gx - 7 * s, by, gx - 7 * s, ay);
+                        seg(gx + 7 * s, by, gx + 7 * s, ay);
+                        path(arcPts(gx, ay, 7 * s, 0, 180, 8), false);
+                        glowAt(gx, ay - 4 * s, 0.3 * s);
+                        if (solids.has(gateCx, lowest + 1) || true) {
+                            double const dy = ay + 9 * s;
+                            path({ { gx, dy + 4 * s }, { gx + 3 * s, dy }, { gx, dy - 3.5 * s }, { gx - 3 * s, dy } }, true);
+                        }
+                    } else if (name == "windows") {
+                        for (auto const& [cx, cy] : cells) {
+                            if ((cx == gateCx && cy == lowest) || inFeature(cx, cy)) continue;
+                            double const r = (cy == lowest ? 4 : 5) * s;
+                            double const wx = centerOf(cx), wy = centerOf(cy) + (cy == lowest ? 1 : -2) * s;
+                            auto p = arcPts(wx, wy, r, 0, 360, 10);
+                            p.pop_back();
+                            path(p, true);
+                            glowAt(wx, wy, 0.18 * s);
+                        }
+                    } else if (name == "pillars") {
+                        for (auto const& [cx, cy] : cells) {
+                            if (cy != lowest || !solids.has(cx + 1, cy)) continue;
+                            double const px = cx * kGrid + kGrid;
+                            seg(px, centerOf(cy) - 7 * s, px, centerOf(cy) + 7 * s);
+                        }
+                    } else if (name == "ledges") {
+                        for (auto const& [cx, cy] : cells) {
+                            if (cy == lowest || !solids.has(cx, cy - 1) || solids.has(cx - 1, cy) || solids.has(cx + 1, cy)) continue;
+                            seg(centerOf(cx) - 8 * s, cy * kGrid + 4 * s, centerOf(cx) + 8 * s, cy * kGrid + 4 * s);
+                        }
+                    }
                 } else if (name == "cheek_marks") {
                     // two short slanted lines under each eye's outer side (left; the mirror makes the right)
                     for (double k : { 0.0, 4.0 }) {
