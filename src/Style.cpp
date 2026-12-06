@@ -54,6 +54,31 @@ namespace dm {
             return c * kGrid + kHalf;
         }
 
+        constexpr double kShapeReach = 24; // how far outside a shape anchor a piece still belongs to it
+        constexpr double kDeg = 3.14159265358979 / 180.0;
+
+        // World offset -> the anchor's own frame (rotation undone, then its flips).
+        void toLocal(ShapeAnchor const& a, double dx, double dy, double& lx, double& ly) {
+            double const c = std::cos(a.rot * kDeg), s = std::sin(a.rot * kDeg);
+            lx = dx * c - dy * s;
+            ly = dx * s + dy * c;
+            if (a.fx) lx = -lx;
+            if (a.fy) ly = -ly;
+        }
+        // ... and back (flips, then the clockwise rotation, as the game draws a sprite).
+        void toWorld(ShapeAnchor const& a, double lx, double ly, double& x, double& y) {
+            if (a.fx) lx = -lx;
+            if (a.fy) ly = -ly;
+            double const c = std::cos(a.rot * kDeg), s = std::sin(a.rot * kDeg);
+            x = a.x + lx * c + ly * s;
+            y = a.y - lx * s + ly * c;
+        }
+        // A piece's rotation/flips through an anchor's flips (a flip mirrors the rotation's direction).
+        void throughFlips(ShapeAnchor const& a, double& rot, bool& fx, bool& fy) {
+            if (a.fx) { rot = -rot; fx = !fx; }
+            if (a.fy) { rot = -rot; fy = !fy; }
+        }
+
         MotifPiece makePiece(LevelObject const& o, double u, double v, double baseRot) {
             MotifPiece p;
             p.id = o.id;
@@ -480,6 +505,17 @@ namespace dm {
 
     // ------------------------------------------------------------------ CellSet
 
+    bool isGridBlock(bool slope, double w, double h) {
+        auto whole = [](double v) { double n = std::round(v / kGrid); return n >= 1 && std::fabs(v - n * kGrid) < 1.5; };
+        return !slope && whole(w) && whole(h);
+    }
+
+    std::string shapeKey(bool slope, double w, double h) {
+        char buf[48];
+        std::snprintf(buf, sizeof buf, "%s %ldx%ld", slope ? "slope" : "block", std::lround(w), std::lround(h));
+        return buf;
+    }
+
     CellSet CellSet::fromRects(std::vector<Rect> const& rects) {
         CellSet out;
         constexpr double kMinCover = 0.4 * kGrid * kGrid;
@@ -515,17 +551,43 @@ namespace dm {
             if (!info.contains(o.id)) info[o.id] = infoFn ? infoFn(o.id) : ObjInfo {};
         }
 
-        // Blocks
+        // Blocks: whole blocks on the grid, everything else (slopes...) as shape anchors
         std::vector<Rect> solidRects;
+        std::vector<ShapeAnchor> anchors;
         for (auto const& o : level.objects) {
             auto const& in = info[o.id];
             if (in.kind != Kind::Solid || o.noTouch) continue;
             double w = in.w * std::fabs(o.scaleX), h = in.h * std::fabs(o.scaleY);
+            if (!isGridBlock(in.slope, w, h)) {
+                ShapeAnchor a;
+                a.shape = shapeKey(in.slope, w, h);
+                a.x = o.x;
+                a.y = o.y;
+                a.rot = o.rotation;
+                a.fx = o.flipX;
+                a.fy = o.flipY;
+                a.hw = w / 2;
+                a.hh = h / 2;
+                anchors.push_back(std::move(a));
+                continue;
+            }
             double r = norm360(o.rotation);
             if (std::fabs(r - 90) < 1 || std::fabs(r - 270) < 1) std::swap(w, h);
             solidRects.push_back({ o.x - w / 2, o.y - h / 2, o.x + w / 2, o.y + h / 2 });
         }
         CellSet solids = CellSet::fromRects(solidRects);
+
+        // Shape anchors by the cells they reach, to find the ones near a piece quickly
+        std::unordered_map<int64_t, std::vector<int>> anchorCells;
+        auto cellKey = [](int cx, int cy) { return (static_cast<int64_t>(cx) << 32) | static_cast<uint32_t>(cy); };
+        for (int i = 0; i < static_cast<int>(anchors.size()); ++i) {
+            auto const& a = anchors[i];
+            double const r = std::hypot(a.hw, a.hh) + kShapeReach;
+            for (int cx = cellOf(a.x - r); cx <= cellOf(a.x + r); ++cx) {
+                for (int cy = cellOf(a.y - r); cy <= cellOf(a.y + r); ++cy) anchorCells[cellKey(cx, cy)].push_back(i);
+            }
+        }
+        std::map<int, std::vector<MotifPiece>> shapePieces; // anchor index -> pieces in its frame
 
         // Every decoration piece goes to its nearest anchor: a block edge, an outer corner, a block it sits on,
         // or (away from blocks) a background patch.
@@ -548,6 +610,37 @@ namespace dm {
             if (!asDeco) continue;
             int const cx = cellOf(o.x), cy = cellOf(o.y);
             double const dx = o.x - centerOf(cx), dy = o.y - centerOf(cy);
+
+            // Next to (or on) a slope or other shape anchor: it belongs to that object, in its frame.
+            if (!solids.has(cx, cy)) {
+                auto it = anchorCells.find(cellKey(cx, cy));
+                if (it != anchorCells.end()) {
+                    int best = -1;
+                    double bestOut = 1e9, blx = 0, bly = 0;
+                    for (int i : it->second) {
+                        auto const& a = anchors[i];
+                        double lx, ly;
+                        toLocal(a, o.x - a.x, o.y - a.y, lx, ly);
+                        double const out = std::max(std::fabs(lx) - a.hw, std::fabs(ly) - a.hh);
+                        if (out <= kShapeReach && out < bestOut) {
+                            bestOut = out;
+                            best = i;
+                            blx = lx;
+                            bly = ly;
+                        }
+                    }
+                    if (best >= 0) {
+                        auto const& a = anchors[best];
+                        MotifPiece p = makePiece(o, blx, bly, a.rot);
+                        double rot = p.rot;
+                        throughFlips(a, rot, p.fx, p.fy);
+                        p.rot = round1(norm360(rot));
+                        shapePieces[best].push_back(p);
+                        note(0, o);
+                        continue;
+                    }
+                }
+            }
 
             if (solids.has(cx, cy)) {
                 // On a block: near an exposed edge it belongs to that edge, otherwise to the block itself.
@@ -687,6 +780,23 @@ namespace dm {
         style.corner = finish(cornerBank, kKeepCornerMotifs, corners, static_cast<int>(cornerPieces.size()));
         style.interior = finish(cellBank, kKeepInteriorMotifs, static_cast<int>(solids.size()), static_cast<int>(cellPieces.size()));
 
+        // Shapes: one bank per shape key
+        {
+            std::map<std::string, MotifBank> banks;
+            std::map<std::string, int> seen, decorated;
+            for (int i = 0; i < static_cast<int>(anchors.size()); ++i) {
+                auto const& a = anchors[i];
+                seen[a.shape]++;
+                auto it = shapePieces.find(i);
+                if (it == shapePieces.end()) continue;
+                decorated[a.shape]++;
+                auto& bank = banks[a.shape];
+                bank.maxSize = std::max(kMaxEdgePiece, 1.5 * 2 * std::max(a.hw, a.hh));
+                bank.add(it->second, info);
+            }
+            for (auto& [key, bank] : banks) style.shapes[key] = finish(bank, kKeepEdgeMotifs, seen[key], decorated[key]);
+        }
+
         // Background: a spread-out sample of real patches, and how much of the open space has any.
         {
             int seen = 0, decorated = 0;
@@ -771,6 +881,9 @@ namespace dm {
         motifs["corner"] = setJson(s.corner);
         motifs["on_blocks"] = setJson(s.interior);
         motifs["background"] = setJson(s.background);
+        auto shapes = matjson::Value::object();
+        for (auto const& [key, set] : s.shapes) shapes[key] = setJson(set);
+        motifs["shapes"] = shapes;
         o["motifs"] = motifs;
         o["usage"] = s.usage;
         o["animation"] = s.animation;
@@ -813,6 +926,16 @@ namespace dm {
         setFrom(m["corner"], s.corner);
         setFrom(m["on_blocks"], s.interior);
         setFrom(m["background"], s.background);
+        s.shapes.clear();
+        if (m["shapes"].isObject()) {
+            for (auto const& field : m["shapes"]) {
+                auto key = field.getKey();
+                if (!key) continue;
+                MotifSet set;
+                setFrom(field, set);
+                if (!set.motifs.empty()) s.shapes[*key] = std::move(set);
+            }
+        }
         s.usage = o["usage"];
         s.animation = o["animation"];
         return !s.name.empty();
@@ -863,6 +986,7 @@ namespace dm {
         rates["outer_corners"] = rate(s.corner);
         rates["on_blocks"] = rate(s.interior);
         rates["background_patches"] = rate(s.background);
+        for (auto const& [key, set] : s.shapes) rates[key] = rate(set);
         o["how_much_is_decorated"] = rates;
 
         // Usage with sprite names
@@ -919,6 +1043,8 @@ namespace dm {
         ex["top_edges"] = exampleOf(s.top);
         ex["side_edges"] = exampleOf(s.side);
         ex["corners"] = exampleOf(s.corner);
+        for (auto const& [key, set] : s.shapes) ex[key] = exampleOf(set);
+        ex["shapes_note"] = "Slope/shape motifs: u, v are in the object's own frame (its rotation and flips undone), centred on it.";
         o["example_motifs"] = ex;
         return o;
     }
@@ -975,7 +1101,8 @@ namespace dm {
         }
     }
 
-    ApplyResult applyStyles(std::vector<Style const*> const& styles, CellSet const& solids, ApplyOptions const& o) {
+    ApplyResult applyStyles(std::vector<Style const*> const& styles, CellSet const& solids, std::vector<ShapeAnchor> const& anchors,
+        ApplyOptions const& o) {
         ApplyResult res;
         std::mt19937 rng(o.seed);
         std::uniform_real_distribution<double> unit(0, 1);
@@ -1065,6 +1192,67 @@ namespace dm {
                 stamp(m, centerOf(cx), centerOf(cy), kFrames[0]);
                 for (int i = 0; i < m->span; ++i) covered.add(cx + i, cy);
                 res.cellsDecorated++;
+            }
+        }
+
+        if (o.shapes) {
+            std::map<std::string, Pool> pools;
+            for (auto const& a : anchors) {
+                auto it = pools.find(a.shape);
+                if (it == pools.end()) {
+                    Pool pool;
+                    int contributing = 0;
+                    for (int index = 0; index < static_cast<int>(styles.size()); ++index) {
+                        auto found = styles[index]->shapes.find(a.shape);
+                        if (found == styles[index]->shapes.end() || found->second.motifs.empty()) continue;
+                        auto const& set = found->second;
+                        ++contributing;
+                        pool.rate += set.rate();
+                        double sum = 0;
+                        for (auto const& m : set.motifs) sum += m.count;
+                        for (auto const& m : set.motifs) {
+                            pool.items.push_back({ &m, m.count / sum, index });
+                            pool.total += m.count / sum;
+                        }
+                    }
+                    if (contributing) pool.rate /= contributing;
+                    it = pools.emplace(a.shape, std::move(pool)).first;
+                }
+                auto const& pool = it->second;
+                if (pool.items.empty()) {
+                    res.shapesWithoutMotifs.insert(a.shape);
+                    continue;
+                }
+                if (unit(rng) >= std::min(1.0, pool.rate * density)) continue;
+                auto m = pool.pick(rng);
+                if (!m) continue;
+                for (auto const& p : m->pieces) {
+                    if (res.specs.size() >= o.limit) {
+                        res.truncated = true;
+                        break;
+                    }
+                    PlaceSpec spec;
+                    spec.id = p.id;
+                    toWorld(a, p.u, p.v, spec.x, spec.y);
+                    double rot = p.rot;
+                    spec.flipX = p.fx;
+                    spec.flipY = p.fy;
+                    throughFlips(a, rot, spec.flipX, spec.flipY);
+                    spec.rotation = norm360(a.rot + rot);
+                    spec.scaleX = p.sx;
+                    spec.scaleY = p.sy;
+                    spec.color = p.color;
+                    spec.detailColor = p.detail;
+                    spec.zLayer = p.zLayer;
+                    spec.zOrder = p.zOrder;
+                    spec.hasZOrder = p.hasZOrder;
+                    spec.noTouch = p.noTouch;
+                    if (p.color) res.channels.insert(p.color);
+                    if (p.detail) res.channels.insert(p.detail);
+                    res.specs.push_back(std::move(spec));
+                    res.styleOf.push_back(m.style);
+                }
+                res.shapesDecorated++;
             }
         }
 

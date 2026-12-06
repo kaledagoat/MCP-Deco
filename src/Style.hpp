@@ -7,6 +7,7 @@
 
 #include <cstdint>
 #include <functional>
+#include <map>
 #include <set>
 #include <string>
 #include <unordered_set>
@@ -25,7 +26,22 @@ namespace dm {
     struct ObjInfo {
         Kind kind = Kind::Other;
         double w = 30, h = 30; // unscaled size in level units
+        bool slope = false;
     };
+
+    // A solid that isn't a whole grid block (a slope, half block, thin platform...): it's decorated as one object,
+    // with motifs learned around solids of the same shape, stored in the object's own frame (its rotation and
+    // flips undone) so they turn and flip with it.
+    struct ShapeAnchor {
+        std::string shape;      // e.g. "slope 30x30", "slope 60x30", "block 30x15"
+        double x = 0, y = 0;    // centre
+        double rot = 0;         // degrees clockwise
+        bool fx = false, fy = false;
+        double hw = 15, hh = 15; // half size (unrotated, scaled)
+    };
+    // Whole blocks go on the 30-unit grid; everything else is a shape anchor.
+    bool isGridBlock(bool slope, double w, double h);
+    std::string shapeKey(bool slope, double w, double h);
     using InfoFn = std::function<ObjInfo(int id)>;
 
     // Fast set of solid 30x30 cells.
@@ -79,6 +95,7 @@ namespace dm {
         int objectCount = 0;
         std::vector<ColorChannel> palette; // effective colours (after colour triggers near the start)
         MotifSet top, side, bottom, corner, interior, background;
+        std::map<std::string, MotifSet> shapes; // per shape key (slopes and other non-grid solids)
         matjson::Value usage = matjson::Value::object();     // which objects / layers / colours each role uses
         matjson::Value animation = matjson::Value::object(); // trigger habits
     };
@@ -95,7 +112,7 @@ namespace dm {
 
     // ---- decorating with one or more styles
     struct ApplyOptions {
-        bool edges = true, corners = true, interior = false, background = true;
+        bool edges = true, corners = true, interior = false, background = true, shapes = true;
         double density = 1.0;   // scales how much gets decorated (1 = as much as the creator did)
         uint32_t seed = 1;
         Rect area;              // where background patches may go
@@ -104,11 +121,13 @@ namespace dm {
 
     struct ApplyResult {
         std::vector<PlaceSpec> specs;
-        int edgesDecorated = 0, cornersDecorated = 0, cellsDecorated = 0, patchesDecorated = 0;
+        int edgesDecorated = 0, cornersDecorated = 0, cellsDecorated = 0, patchesDecorated = 0, shapesDecorated = 0;
+        std::set<std::string> shapesWithoutMotifs; // shapes in the target none of the styles has deco for
         std::set<int> channels; // colour channels the placed pieces use (to import the palette)
         std::vector<int> styleOf; // for each spec, which of the given styles it came from
         bool truncated = false;
     };
 
-    ApplyResult applyStyles(std::vector<Style const*> const& styles, CellSet const& solids, ApplyOptions const& options);
+    ApplyResult applyStyles(std::vector<Style const*> const& styles, CellSet const& solids, std::vector<ShapeAnchor> const& anchors,
+        ApplyOptions const& options);
 }

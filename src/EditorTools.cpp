@@ -101,7 +101,7 @@ namespace dm {
                     continue;
                 }
                 auto size = obj->getContentSize();
-                entries.push_back({ id, frame, kindOf(obj), size.width, size.height });
+                entries.push_back({ id, frame, kindOf(obj), size.width, size.height, obj->getType() == GameObjectType::Slope });
             }
             return entries;
         }
@@ -294,6 +294,39 @@ namespace dm {
                 out.push_back(toRect(obj->getObjectRect()));
             }
             return out;
+        }
+
+        void splitSolids(std::vector<GameObject*> const& objs, std::vector<Rect>& gridRects, std::vector<ShapeAnchor>& anchors) {
+            auto editor = LevelEditorLayer::get();
+            auto const& byId = catalogById();
+            for (auto obj : objs) {
+                if (kindOf(obj) != "solid") continue;
+                std::map<int, std::string> kv;
+                if (editor) kv = parseObjectString(obj->getSaveString(editor));
+                auto get = [&](int key) -> std::string { auto it = kv.find(key); return it == kv.end() ? std::string() : it->second; };
+                if (get(121) == "1") continue; // No Touch: decoration, not a block
+                auto num = [&](int key, double def) { auto v = get(key); return v.empty() ? def : std::atof(v.c_str()); };
+                double const legacy = num(32, 1);
+                double const sx = num(128, legacy), sy = num(129, legacy);
+                auto it = byId.find(obj->m_objectID);
+                double const w = (it == byId.end() ? 30.0 : it->second->w) * std::fabs(sx);
+                double const h = (it == byId.end() ? 30.0 : it->second->h) * std::fabs(sy);
+                bool const slope = obj->getType() == GameObjectType::Slope;
+                if (isGridBlock(slope, w, h)) {
+                    gridRects.push_back(toRect(obj->getObjectRect()));
+                    continue;
+                }
+                ShapeAnchor a;
+                a.shape = shapeKey(slope, w, h);
+                a.x = obj->getPositionX();
+                a.y = obj->getPositionY();
+                a.rot = num(6, 0);
+                a.fx = get(4) == "1";
+                a.fy = get(5) == "1";
+                a.hw = w / 2;
+                a.hh = h / 2;
+                anchors.push_back(std::move(a));
+            }
         }
 
         std::vector<GameObject*> objectsIn(LevelEditorLayer* editor, Rect const& area) {

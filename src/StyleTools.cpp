@@ -337,6 +337,9 @@ namespace dm {
             motifs["outer_corners"] = static_cast<int>(s.corner.motifs.size());
             motifs["on_blocks"] = static_cast<int>(s.interior.motifs.size());
             motifs["background"] = static_cast<int>(s.background.motifs.size());
+            auto shapes = matjson::Value::object();
+            for (auto const& [key, set] : s.shapes) shapes[key] = static_cast<int>(set.motifs.size());
+            motifs["slopes_and_shapes"] = shapes;
             o["motifs"] = motifs;
             o["palette_channels"] = static_cast<int>(s.palette.size());
             return o;
@@ -407,7 +410,7 @@ namespace dm {
             if (table) return table;
             auto built = std::make_shared<std::unordered_map<int, ObjInfo>>();
             auto result = onMainThread([built] {
-                for (auto const& e : catalog()) (*built)[e.id] = { kindEnum(e.kind), e.w > 0 ? e.w : 30.0, e.h > 0 ? e.h : 30.0 };
+                for (auto const& e : catalog()) (*built)[e.id] = { kindEnum(e.kind), e.w > 0 ? e.w : 30.0, e.h > 0 ? e.h : 30.0, e.slope };
                 return ok(matjson::Value());
             });
             if (result.isError) {
@@ -789,9 +792,11 @@ namespace dm {
         } else {
             return fail("target must be selection, area or view");
         }
-        auto rects = solidRects(objs);
+        std::vector<Rect> rects;
+        std::vector<ShapeAnchor> anchors;
+        splitSolids(objs, rects, anchors);
         auto solids = CellSet::fromRects(rects);
-        if (solids.size() == 0) {
+        if (solids.size() == 0 && anchors.empty()) {
             return fail(fmt::format("There are no blocks in the {} to decorate. Select the blocks (or give an area with blocks in it).", target));
         }
         if (target == "selection") {
@@ -809,11 +814,12 @@ namespace dm {
         o.corners = part("corners", true);
         o.interior = part("on_blocks", false);
         o.background = part("background", true);
+        o.shapes = part("slopes", true);
         o.density = std::clamp(numArg(args, "density", 1.0), 0.05, 3.0);
         o.seed = static_cast<uint32_t>(intArg(args, "seed", static_cast<int>(std::random_device {}() & 0x7fffffff)));
         o.area = bg;
         o.limit = static_cast<size_t>(std::clamp(intArg(args, "limit", static_cast<int>(kDefaultLimit)), 1, static_cast<int>(kMaxLimit)));
-        auto applied = applyStyles(styles, solids, o);
+        auto applied = applyStyles(styles, solids, anchors, o);
 
         // Pieces the editor can't place here (never expected, but a style file could be edited by hand).
         std::map<int, bool> placeable;
@@ -924,6 +930,10 @@ namespace dm {
         counts["corners"] = applied.cornersDecorated;
         counts["on_blocks"] = applied.cellsDecorated;
         counts["background_patches"] = applied.patchesDecorated;
+        counts["slopes_and_shapes"] = applied.shapesDecorated;
+        if (!applied.shapesWithoutMotifs.empty()) {
+            extra["shapes_without_style_motifs"] = fmt::format("{} (none of these styles decorated a solid of that shape)", fmt::join(applied.shapesWithoutMotifs, ", "));
+        }
         extra["decorated"] = counts;
         extra["seed"] = static_cast<int>(o.seed);
         if (channels.size()) extra["colour_channels"] = channels;

@@ -151,7 +151,7 @@ int main() {
         for (int cx = 20; cx < 24; ++cx) target.add(cx, 10); // a 4-block ledge, top at y = 330
         ApplyOptions o;
         o.corners = o.background = false;
-        auto r = applyStyles({ &style }, target, o);
+        auto r = applyStyles({ &style }, target, {}, o);
         int lines = 0;
         bool placedRight = true;
         for (auto const& p : r.specs) {
@@ -172,7 +172,7 @@ int main() {
         o.edges = true;
         o.corners = true;
         o.background = false;
-        auto r = applyStyles({ &manual }, target, o);
+        auto r = applyStyles({ &manual }, target, {}, o);
         bool left = false, right = false, top = false, corners = 0;
         int cornerCount = 0;
         for (auto const& p : r.specs) {
@@ -200,7 +200,7 @@ int main() {
         o.area = { 0, 90, 900, 900 };
         o.density = 3;
         o.limit = 5;
-        auto r = applyStyles({ &style }, target, o);
+        auto r = applyStyles({ &style }, target, {}, o);
         std::printf("\nbackground: rate %.3f (%d of %d), %zu pieces from %d patches\n", style.background.rate(),
             style.background.anchorsDecorated, style.background.anchorsSeen, r.specs.size(), r.patchesDecorated);
         expect(r.specs.size() == 5 && r.truncated, "the object limit stops it and says so");
