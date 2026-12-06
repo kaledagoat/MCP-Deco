@@ -1730,6 +1730,7 @@ namespace dm {
         for (auto const& a : anchors) {
             if (isFeature(a)) features.push_back(a);
         }
+        bool const eyesFromShapes = !features.empty();
 
         // ---- every deco piece, read from its save string
         struct Piece {
@@ -1764,6 +1765,27 @@ namespace dm {
             pieces.push_back(std::move(p));
         }
         if (pieces.empty()) return fail("The selection has no decoration pieces (only blocks). Select the decorated piece with its deco.");
+
+        // Eyes drawn without a shape: a stack of three or more round glows on one spot (a core inside a halo) is an eye.
+        if (!eyesFromShapes) {
+            std::vector<bool> used(pieces.size(), false);
+            for (size_t i = 0; i < pieces.size(); ++i) {
+                auto f = spriteOf(pieces[i].id);
+                if (used[i] || f.find("emptyFrame") == std::string::npos) continue;
+                std::vector<size_t> stack { i };
+                for (size_t j = i + 1; j < pieces.size(); ++j) {
+                    if (!used[j] && pieces[j].id == pieces[i].id && std::hypot(pieces[j].x - pieces[i].x, pieces[j].y - pieces[i].y) < 3) stack.push_back(j);
+                }
+                if (stack.size() < 3) continue;
+                for (auto k : stack) used[k] = true;
+                ShapeAnchor eye;
+                eye.shape = "eye";
+                eye.x = pieces[i].x;
+                eye.y = pieces[i].y;
+                eye.hw = eye.hh = 6;
+                features.push_back(eye);
+            }
+        }
 
         std::string infoError;
         auto info = objectInfo(infoError, true);
@@ -1934,7 +1956,7 @@ namespace dm {
         auto partsInfo = matjson::Value::object();
         for (auto const& [part, ps] : parts) {
             auto stack = matjson::Value::array();
-            size_t const need = std::max<size_t>(1, static_cast<size_t>(std::ceil(ps.anchors.size() * 0.4)));
+            size_t const need = std::max<size_t>(1, static_cast<size_t>(std::ceil(ps.anchors.size() * 0.3)));
             std::vector<Seen const*> kept;
             for (auto const& [sig, seen] : ps.sigs) {
                 if (seen.anchors.size() >= need) kept.push_back(&seen);
@@ -1978,7 +2000,19 @@ namespace dm {
         // ---- colours, as a brief
         auto colors = matjson::Value::object();
         auto opacityOf = [&](int ch) { return std::round(resolveColor(editor, ch).opacity * 100) / 100.0; };
-        if (base) colors["base"] = hexColor(baseC.r, baseC.g, baseC.b);
+        if (base) {
+            ResolvedColor bright = baseC;
+            if (int const t = std::max({ bright.r, bright.g, bright.b }); t > 0 && t < 255) {
+                bright.r = bright.r * 255 / t;
+                bright.g = bright.g * 255 / t;
+                bright.b = bright.b * 255 / t;
+            }
+            colors["base"] = hexColor(bright.r, bright.g, bright.b);
+            if (luma(baseC) < 60) {
+                colors["base_in_level"] = hexColor(baseC.r, baseC.g, baseC.b);
+                colors["base_note"] = "dark in the editor (the level lights it with colour triggers): stored at full brightness";
+            }
+        }
         {
             std::map<int, int> hots;
             for (auto const& p : pieces) {
@@ -2029,8 +2063,15 @@ namespace dm {
             k.fo = num(47, 0);
             pulseXs[k].push_back(obj->getPositionX());
         }
+        std::vector<std::pair<PulseKey, std::vector<double>>> pulseList(pulseXs.begin(), pulseXs.end());
+        std::erase_if(pulseList, [](auto const& e) {
+            auto const& t = e.first.target;
+            return t != "base" && t != "hot" && !t.starts_with("group") && e.second.size() < 3;
+        });
+        std::stable_sort(pulseList.begin(), pulseList.end(), [](auto const& a, auto const& b) { return a.second.size() > b.second.size(); });
+        if (pulseList.size() > 4) pulseList.resize(4);
         auto pulses = matjson::Value::array();
-        for (auto& [k, xs] : pulseXs) {
+        for (auto& [k, xs] : pulseList) {
             std::sort(xs.begin(), xs.end());
             std::vector<double> gaps;
             for (size_t i = 1; i < xs.size(); ++i) {
