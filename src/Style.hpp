@@ -77,6 +77,7 @@ namespace dm {
         bool noTouch = false; // a solid/hazard the creator used as decoration
         bool hot = false;     // glows.json: a hot glow (the yellow-white core colour, not the glow colour)
         bool band = false;    // glows.json edges: one piece stretched along each whole run of edge (a continuous band)
+        bool asDetail = false; // glows.json spike stack: a detail piece (no-touch, detail colour), not a glow
     };
 
     struct Motif {
@@ -164,6 +165,8 @@ namespace dm {
         // Flat line shapes drawn on the body with 3D-line pieces (not 3D): mouth, core_frame, nose, forehead,
         // corner_brackets, corner_cuts. Sized to the body; mirrored with it.
         std::vector<std::string> drawShapes;
+        // The spike motif's own spike size (glows.json "spike_self"): each spike copy is scaled by this.
+        double spikeSelfSx = 1, spikeSelfSy = 1;
         uint32_t seed = 1;
         Rect area;              // where background patches may go
         size_t limit = 3000;
@@ -181,7 +184,7 @@ namespace dm {
                                  // 4 inset ring (light), 5 inset ring (dark), 6 beam, 7 the structure's spike (deco copy),
                                  // 8 a feature's fill (a shape inside the body: eyes), 9 hot glow (yellow-white core),
                                  // 10 a feature's outline (a copy of the player's own eye object), 11 a detail inside
-                                 // the body (from a reference), 12 a line of a drawn shape
+                                 // the body (from a reference), 12 a line of a drawn shape, 13 a detail piece of the spike motif
         int droppedOutside = 0;      // details left out because they sat outside the structure
         int glowsPlaced = 0, ringsPlaced = 0, beamsPlaced = 0, spikesCopied = 0, features = 0;
         bool mirrored = false;

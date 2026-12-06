@@ -352,6 +352,7 @@ namespace dm {
             "description": "Select a decorated piece the player likes (its blocks and all its deco) and name it: learns which glow sits on which part (spikes, eyes, top/side/bottom edges, corners) with stack sizes and offsets, the colour family (base, hot core, fill, opacities), the pulse triggers aimed at it (timings, colours, spacing) and whether it is mirrored, and saves it as a reference profile (styles/references). Then decorate_with_style / plan_deco with reference = the name.",
             "inputSchema": {"type": "object", "properties": {
               "name": {"type": "string", "description": "Name for the reference, e.g. \"green creature\"."},
+              "spike_motif": {"type": "boolean", "description": "Learn one decorated spike (default when the selection has spikes but no body): every piece relative to the biggest spike (other spikes and non-glow pieces as details, glows as glows), saved as the spike stack (glows \"spike\" + \"spike_self\")."},
               "use_as_default": {"type": "boolean", "description": "Also write its glows into styles/glows.json, the default for every decorate (a backup is kept as glows.backup.json). Default false."}
             }, "required": ["name"]}
           },

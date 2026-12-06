@@ -950,7 +950,7 @@ namespace dm {
             auto f = spriteOf(id);
             for (auto& c : f) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
             if (f.find("gradient") != std::string::npos || f.find("glow") != std::string::npos || f.find("shine") != std::string::npos ||
-                f.find("spiral") != std::string::npos || f.ends_with("_g_001.png") || f.find("emptyframe") != std::string::npos ||
+                f.find("spiral") != std::string::npos || (f.ends_with("_g_001.png") || f.ends_with("_g2_001.png") || f.ends_with("_g3_001.png")) || f.find("emptyframe") != std::string::npos ||
                 f.find("small_ball") != std::string::npos) return 2;
             if (f.find("outline") != std::string::npos || f.find("line") != std::string::npos) return 1;
             return 0;
@@ -958,7 +958,7 @@ namespace dm {
         o.isSpike = [](int id) {
             auto f = spriteOf(id);
             for (auto& c : f) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-            if (f.find("glow") != std::string::npos || f.ends_with("_g_001.png")) return false;
+            if (f.find("glow") != std::string::npos || (f.ends_with("_g_001.png") || f.ends_with("_g2_001.png") || f.ends_with("_g3_001.png"))) return false;
             return f.find("spike") != std::string::npos || f.find("thorn") != std::string::npos;
         };
         o.fill = part("fill", true);
@@ -978,6 +978,7 @@ namespace dm {
             p.detail = static_cast<int>(field["detail_color"].asInt().unwrapOr(0));
             p.hot = field["hot"].asBool().unwrapOr(false);
             p.band = field["band"].asBool().unwrapOr(false);
+            p.asDetail = field["detail"].isBool() && field["detail"].asBool().unwrapOr(false);
             if (field.contains("z_layer")) zLayerFromName(field["z_layer"].asString().unwrapOr("default"), p.zLayer);
             if (field.contains("z_order")) {
                 p.zOrder = static_cast<int>(field["z_order"].asInt().unwrapOr(0));
@@ -1037,6 +1038,17 @@ namespace dm {
         o.mirror = boolArg(args, "mirror", reference ? (*reference)["mirror"].asBool().unwrapOr(true) : true);
         o.spikes = spikes;
         o.strokes = strokeSpecs;
+        {
+            auto selfFrom = [&](matjson::Value const& g) {
+                if (!g.isObject() || !g["spike_self"].isObject()) return false;
+                o.spikeSelfSx = g["spike_self"]["scale_x"].asDouble().unwrapOr(1);
+                o.spikeSelfSy = g["spike_self"]["scale_y"].asDouble().unwrapOr(1);
+                return true;
+            };
+            if (!selfFrom(brief["glows"])) {
+                if (auto json = readJson("glows.json")) selfFrom(*json);
+            }
+        }
         // Drawn shapes: the brief's list (or false), else the reference's, else styles/shapes.json.
         {
             auto names = [](matjson::Value const& v) {
@@ -1421,6 +1433,7 @@ namespace dm {
                         case 9: sp.color = hot; break;
                         case 10: sp.color = eyeOutline; break;
                         case 12: sp.color = outline; break;
+                        case 13: sp.color = detail; break;
                         case 11: sp.color = o.pieceKind(sp.id) == 2 ? glow : o.pieceKind(sp.id) == 1 ? outline : detail; break;
                         default: break;
                         }
@@ -1594,13 +1607,13 @@ namespace dm {
             if (structBox) structJson["bounds"] = fmt::format("x {:.0f}-{:.0f}, y {:.0f}-{:.0f}", structBox->minX, structBox->maxX, structBox->minY, structBox->maxY);
             out["structure"] = structJson;
             // Layers, bottom to top, with the pieces each uses.
-            char const* roleName[13] = { "1 fill", "2 details/outlines", "background", "4 glow", "1b bevel light edge", "1c bevel dark panel", "0 beams (B2)",
-                "3 spikes", "1d eyes (dark)", "4b hot glow core", "3b eye outline", "3c inside details", "3d drawn shapes" };
+            char const* roleName[14] = { "1 fill", "2 details/outlines", "background", "4 glow", "1b bevel light edge", "1c bevel dark panel", "0 beams (B2)",
+                "3 spikes", "1d eyes (dark)", "4b hot glow core", "3b eye outline", "3c inside details", "3d drawn shapes", "3e spike motif details" };
             std::map<std::string, std::map<std::string, int>> layers;
             for (size_t i = 0; i < specs.size(); ++i) {
                 auto const& sp = specs[i];
                 std::string const piece = fmt::format("{} {} ch{}{}", sp.id, spriteOf(sp.id), sp.color, sp.zLayer ? fmt::format(" {}", zLayerName(sp.zLayer)) : "");
-                layers[roleName[std::min<int>(roles[i], 12)]][piece]++;
+                layers[roleName[std::min<int>(roles[i], 13)]][piece]++;
             }
             auto layersJson = matjson::Value::object();
             for (auto const& [name, pieces] : layers) {
@@ -1829,7 +1842,7 @@ namespace dm {
             for (auto& c : f) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
             if (f.find("gradient") != std::string::npos || f.find("glow") != std::string::npos || f.find("shine") != std::string::npos ||
                 f.find("spiral") != std::string::npos || f.find("emptyframe") != std::string::npos || f.find("small_ball") != std::string::npos ||
-                f.ends_with("_g_001.png")) return 2;
+                (f.ends_with("_g_001.png") || f.ends_with("_g2_001.png") || f.ends_with("_g3_001.png"))) return 2;
             if (f.find("outline") != std::string::npos || f.find("line") != std::string::npos) return 1;
             return 0;
         };
@@ -1888,6 +1901,89 @@ namespace dm {
                 if (solids.has(cx + dirs[s][0], cy + dirs[s][1])) continue;
                 edges.push_back({ s, cx * 30 + 15 + dirs[s][0] * 15.0, cy * 30 + 15 + dirs[s][1] * 15.0 });
             }
+        }
+
+        // ---- spike motif: a spike decorated on its own (no body). Everything is learned relative to the biggest spike:
+        // the other spikes and non-glow pieces as details, the glows as glows, each with its own size per axis.
+        if (boolArg(args, "spike_motif", cells.empty() && !spikes.empty())) {
+            if (spikes.empty()) return fail("spike_motif: select a spike with its deco.");
+            size_t main = 0;
+            double best = -1;
+            for (size_t i = 0; i < spikes.size(); ++i) {
+                double const w = info && info->contains(spikes[i].id) ? info->at(spikes[i].id).w * info->at(spikes[i].id).h : 900;
+                double const a = std::fabs(spikes[i].scaleX * spikes[i].scaleY) * w;
+                if (a > best) {
+                    best = a;
+                    main = i;
+                }
+            }
+            auto const& m = spikes[main];
+            double const r = m.rotation * 3.14159265358979 / 180.0;
+            double const msx = std::max(0.05, std::fabs(m.scaleX)), msy = std::max(0.05, std::fabs(m.scaleY));
+            auto stack = matjson::Value::array();
+            auto add = [&](int id, double x, double y, double rot, double sx, double sy, bool fx, bool fy, int z, int zo, bool detail, bool hot) {
+                double const dx = x - m.x, dy = y - m.y;
+                double u = (dx * std::cos(r) - dy * std::sin(r)) / msx, v = (dx * std::sin(r) + dy * std::cos(r)) / msy;
+                if (m.flipX) u = -u;
+                if (m.flipY) v = -v;
+                auto g = matjson::Value::object();
+                g["id"] = id;
+                if (std::fabs(u) > 0.05) g["u"] = std::round(u * 10) / 10;
+                if (std::fabs(v) > 0.05) g["v"] = std::round(v * 10) / 10;
+                if (double const rr = wrap360(rot - m.rotation); rr != 0) g["rotation"] = rr;
+                g["scale_x"] = std::round(sx / msx * 1000) / 1000;
+                g["scale_y"] = std::round(sy / msy * 1000) / 1000;
+                if (fx != m.flipX) g["flip_x"] = true;
+                if (fy != m.flipY) g["flip_y"] = true;
+                if (zo) g["z_order"] = zo;
+                if (detail) g["detail"] = true;
+                if (hot) g["hot"] = true;
+                (void)z;
+                stack.push(g);
+            };
+            for (size_t i = 0; i < spikes.size(); ++i) {
+                if (i == main) continue;
+                auto const& s2 = spikes[i];
+                add(s2.id, s2.x, s2.y, s2.rotation, s2.scaleX, s2.scaleY, s2.flipX, s2.flipY, 0, 0, true, false);
+            }
+            for (auto const& p : pieces) {
+                int zo = 0;
+                if (auto kv = parseObjectString(p.obj->getSaveString(editor)); kv.contains(25)) zo = std::atoi(kv[25].c_str());
+                bool const glow = kindOfPiece(p.id) == 2 || spriteOf(p.id).find("spikeart") != std::string::npos;
+                add(p.id, p.x, p.y, p.rot, p.sx, p.sy, p.fx, p.fy, p.z, zo, !glow, glow && isHot(channelOf(p)));
+            }
+            auto glowsOut = matjson::Value::object();
+            glowsOut["spike"] = stack;
+            auto self = matjson::Value::object();
+            self["scale_x"] = std::round(m.scaleX * 1000) / 1000;
+            self["scale_y"] = std::round(m.scaleY * 1000) / 1000;
+            self["id_seen"] = m.id;
+            glowsOut["spike_self"] = self;
+            auto profile = matjson::Value::object();
+            profile["name"] = name;
+            profile["kind"] = "spike motif";
+            profile["glows"] = glowsOut;
+            profile["pieces"] = static_cast<int>(stack.size());
+            std::string file = lower(name);
+            for (auto& c : file) {
+                if (!std::isalnum(static_cast<unsigned char>(c))) c = '-';
+            }
+            auto path = referencesDir() / (file + ".json");
+            if (!writeFile(path, profile.dump())) return fail(fmt::format("Couldn't write {}", path.string()));
+            if (boolArg(args, "use_as_default", false)) {
+                auto gpath = stylesDir() / "glows.json";
+                matjson::Value current = matjson::Value::object();
+                if (auto text = readFile(gpath)) {
+                    writeFile(stylesDir() / "glows.backup.json", *text);
+                    if (auto parsed = matjson::parse(*text); parsed && parsed.unwrap().isObject()) current = parsed.unwrap();
+                }
+                current["spike"] = stack;
+                current["spike_self"] = self;
+                writeFile(gpath, current.dump());
+                profile["written_to_glows_json"] = true;
+            }
+            profile["file"] = path.string();
+            return ok(profile);
         }
 
         // ---- which part each glow sits on, in that part's own frame

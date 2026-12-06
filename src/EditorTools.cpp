@@ -315,7 +315,7 @@ namespace dm {
                     std::string f = it == byId.end() ? std::string() : it->second->frame;
                     for (auto& c : f) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
                     // A glow version of a spike (gdh_spike_01_g, ...glow...) is glow deco, not a spike of the structure.
-                    bool const glowSprite = f.find("glow") != std::string::npos || f.ends_with("_g_001.png") || f.ends_with("_g.png");
+                    bool const glowSprite = f.find("glow") != std::string::npos || (f.ends_with("_g_001.png") || f.ends_with("_g2_001.png") || f.ends_with("_g3_001.png")) || f.ends_with("_g.png");
                     if (!glowSprite && (f.find("spike") != std::string::npos || f.find("thorn") != std::string::npos)) {
                         auto kvs = editor ? parseObjectString(obj->getSaveString(editor)) : std::map<int, std::string> {};
                         auto num = [&](int key, double def) { auto v = kvs.find(key); return v == kvs.end() || v->second.empty() ? def : std::atof(v->second.c_str()); };

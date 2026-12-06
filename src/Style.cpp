@@ -1717,6 +1717,8 @@ namespace dm {
             for (auto const& sp : o.spikes) {
                 if (res.specs.size() >= o.limit) break;
                 PlaceSpec c = sp;
+                c.scaleX *= o.spikeSelfSx;
+                c.scaleY *= o.spikeSelfSy;
                 c.noTouch = true;
                 c.color = c.detailColor = 0;
                 res.specs.push_back(c);
@@ -1779,7 +1781,7 @@ namespace dm {
                 usedGlow.insert(best->piece.id);
                 return GlowSet { { best->piece }, best->style };
             };
-            auto putGlow = [&](MotifPiece const& p, int style, double x, double y, double rot, bool fx, bool fy, double scale = 1) {
+            auto putGlow = [&](MotifPiece const& p, int style, double x, double y, double rot, bool fx, bool fy, double scale = 1, double scaleY = -1) {
                 if (res.specs.size() >= o.limit) {
                     res.truncated = true;
                     return;
@@ -1790,15 +1792,19 @@ namespace dm {
                 spec.y = y;
                 spec.rotation = norm360(rot);
                 spec.scaleX = p.sx * scale;
-                spec.scaleY = p.sy * scale;
+                spec.scaleY = p.sy * (scaleY < 0 ? scale : scaleY);
                 spec.flipX = fx;
                 spec.flipY = fy;
                 spec.color = p.color;
                 spec.detailColor = p.detail;
-                spec.noTouch = p.noTouch;
+                spec.noTouch = p.noTouch || p.asDetail;
+                if (p.hasZOrder) {
+                    spec.zOrder = p.zOrder;
+                    spec.hasZOrder = true;
+                }
                 res.specs.push_back(std::move(spec));
                 res.styleOf.push_back(style);
-                res.roleOf.push_back(p.hot ? 9 : 3);
+                res.roleOf.push_back(p.asDetail ? 13 : p.hot ? 9 : 3);
                 res.glowsPlaced++;
             };
             // A stack in a frame (edges / corners): u along, v outward.
@@ -1919,7 +1925,7 @@ namespace dm {
                         for (auto const& p : g->second) {
                             double const u = (sp.flipX ? -p.u : p.u) * sp.scaleX, v = (sp.flipY ? -p.v : p.v) * sp.scaleY;
                             putGlow(p, res.styleOf[i], sp.x + u * std::cos(r) + v * std::sin(r), sp.y - u * std::sin(r) + v * std::cos(r),
-                                sp.rotation + p.rot, sp.flipX != p.fx, sp.flipY != p.fy, sp.scaleX);
+                                sp.rotation + p.rot, sp.flipX != p.fx, sp.flipY != p.fy, sp.scaleX, sp.scaleY);
                             res.glowOf["spike"] = p.id;
                         }
                     }
@@ -2002,7 +2008,7 @@ namespace dm {
                         spec.hasZOrder = true;
                     }
                 }
-                else if (role == 7 || role == 10 || role == 11 || role == 12) {
+                else if (role == 7 || role == 10 || role == 11 || role == 12 || role == 13) {
                     spec.zLayer = t1;
                 }
                 else if (role == 8) {
