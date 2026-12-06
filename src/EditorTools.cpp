@@ -1,6 +1,7 @@
 #include "EditorTools.hpp"
 
 #include "DecoPlanner.hpp"
+#include "EditorShared.hpp"
 #include "ObjectString.hpp"
 #include "Screenshot.hpp"
 
@@ -19,7 +20,7 @@
 using namespace geode::prelude;
 
 namespace dm {
-    namespace {
+    namespace ed {
         constexpr size_t kMaxPlace = 1000;
         constexpr size_t kMaxFill = 1500;
         constexpr size_t kMaxRead = 2000;
@@ -47,12 +48,6 @@ namespace dm {
             }
         }
 
-        struct CatalogEntry {
-            int id;
-            std::string frame;
-            std::string kind;
-            float w, h;
-        };
 
         // Every object the game has, with its sprite name, kind and size. Built once, the first time it's needed.
         std::vector<CatalogEntry> const& catalog() {
@@ -177,7 +172,7 @@ namespace dm {
         }
 
         // The shared look properties of the placing tools.
-        std::optional<std::string> readStyle(matjson::Value const& args, Style& style) {
+        std::optional<std::string> readStyle(matjson::Value const& args, PieceLook& style) {
             double const scale = numArg(args, "scale", 1.0);
             style.scaleX = numArg(args, "scale_x", scale);
             style.scaleY = numArg(args, "scale_y", scale);
@@ -205,7 +200,7 @@ namespace dm {
         }
 
         // Create objects in one go: one undo step, and they end up selected.
-        ToolResult placeBatch(LevelEditorLayer* editor, std::vector<PlaceSpec> specs, char const* what) {
+        ToolResult placeBatch(LevelEditorLayer* editor, std::vector<PlaceSpec> specs, char const* what, matjson::Value const& extra) {
             if (specs.empty()) return fail(fmt::format("Nothing to place: {}", what));
             std::string text;
             for (auto& spec : specs) {
@@ -233,6 +228,9 @@ namespace dm {
             out["uids"] = uids;
             out["note"] = "One undo step (Ctrl+Z, or the undo tool). The new objects are selected.";
             if (created->count() < specs.size()) out["warning"] = fmt::format("{} of {} could not be created", specs.size() - created->count(), specs.size());
+            for (auto const& field : extra) {
+                if (auto key = field.getKey()) out[*key] = field;
+            }
             return ok(out);
         }
 
@@ -251,6 +249,78 @@ namespace dm {
             }
             return out;
         }
+
+        bool validChannel(int ch) {
+            return (ch >= 1 && ch <= 999) || ch == 1000 || ch == 1001 || ch == 1002 || ch == 1003 || ch == 1004 || ch == 1009 ||
+                ch == 1013 || ch == 1014;
+        }
+
+        bool setChannelColor(LevelEditorLayer* editor, int ch, ccColor3B color, bool blending, float opacity) {
+            auto apply = [&](GJEffectManager* manager) -> ColorAction* {
+                if (!manager) return nullptr;
+                auto action = manager->getColorAction(ch);
+                if (!action) {
+                    manager->setColorAction(ColorAction::create(color, blending, 0), ch);
+                    action = manager->getColorAction(ch);
+                    if (!action) return nullptr;
+                }
+                action->m_color = action->m_fromColor = action->m_toColor = color;
+                action->m_blending = blending;
+                action->m_currentOpacity = action->m_fromOpacity = action->m_toOpacity = opacity;
+                action->m_playerColor = 0;
+                action->m_copyID = 0;
+                return action;
+            };
+            // The level's saved start colours, and the colours the editor is showing right now.
+            bool saved = apply(editor->m_levelSettings ? editor->m_levelSettings->m_effectManager : nullptr) != nullptr;
+            if (auto live = apply(editor->m_effectManager)) editor->m_effectManager->colorActionChanged(live);
+            return saved;
+        }
+
+        std::set<int> usedChannels(LevelEditorLayer* editor) {
+            std::set<int> used;
+            for (auto obj : allObjects(editor)) {
+                if (obj->m_baseColor && obj->m_baseColor->m_colorID > 0) used.insert(obj->m_baseColor->m_colorID);
+                if (obj->m_detailColor && obj->m_detailColor->m_colorID > 0) used.insert(obj->m_detailColor->m_colorID);
+            }
+            if (auto manager = editor->m_levelSettings ? editor->m_levelSettings->m_effectManager : nullptr) {
+                for (auto a : manager->m_colorActionVector) {
+                    if (!a || a->m_colorID <= 0) continue;
+                    bool plainWhite = a->m_fromColor.r == 255 && a->m_fromColor.g == 255 && a->m_fromColor.b == 255 &&
+                        !a->m_blending && a->m_fromOpacity > 0.999f && !a->m_copyID && !a->m_playerColor;
+                    if (!plainWhite) used.insert(a->m_colorID);
+                }
+            }
+            return used;
+        }
+
+        ToolResult onMainThread(std::function<ToolResult()> fn) {
+            auto promise = std::make_shared<std::promise<ToolResult>>();
+            auto future = promise->get_future();
+            queueInMainThread([promise, fn = std::move(fn)] { promise->set_value(fn()); });
+            if (future.wait_for(std::chrono::seconds(30)) != std::future_status::ready) {
+                return fail("The game didn't answer within 30 seconds (is it frozen or still loading?)");
+            }
+            return future.get();
+        }
+
+        std::string spriteOf(int id) {
+            auto const& keys = ObjectToolbox::sharedState()->m_allKeys;
+            auto it = keys.find(id);
+            return it == keys.end() ? std::string() : it->second;
+        }
+
+        Kind kindEnum(std::string const& kind) {
+            if (kind == "solid") return Kind::Solid;
+            if (kind == "hazard") return Kind::Hazard;
+            if (kind == "deco") return Kind::Deco;
+            if (kind == "trigger") return Kind::Trigger;
+            return Kind::Other;
+        }
+    }
+
+    namespace {
+        using namespace ed;
 
         // ------------------------------------------------------------------ tools
 
@@ -435,7 +505,7 @@ namespace dm {
 
             std::vector<PlaceSpec> specs;
             for (auto const& item : objects) {
-                Style style;
+                PieceLook style;
                 if (auto err = readStyle(item, style)) return fail(*err);
                 auto x = item["x"].asDouble(), y = item["y"].asDouble();
                 int id = static_cast<int>(item["id"].asInt().unwrapOr(0));
@@ -536,11 +606,6 @@ namespace dm {
             return placeBatch(editor, std::move(specs), "no spots matched (check where / density)");
         }
 
-        bool validChannel(int ch) {
-            return (ch >= 1 && ch <= 999) || ch == 1000 || ch == 1001 || ch == 1002 || ch == 1003 || ch == 1004 || ch == 1009 ||
-                ch == 1013 || ch == 1014;
-        }
-
         ToolResult setColorChannel(matjson::Value const& args) {
             std::string error;
             auto editor = editorFor(true, error);
@@ -555,25 +620,7 @@ namespace dm {
             bool const blending = boolArg(args, "blending", false);
             float const opacity = static_cast<float>(std::clamp(numArg(args, "opacity", 1.0), 0.0, 1.0));
 
-            auto apply = [&](GJEffectManager* manager) -> ColorAction* {
-                if (!manager) return nullptr;
-                auto action = manager->getColorAction(ch);
-                if (!action) {
-                    action = ColorAction::create(color, blending, 0);
-                    manager->setColorAction(action, ch);
-                    action = manager->getColorAction(ch);
-                    if (!action) return nullptr;
-                }
-                action->m_color = action->m_fromColor = action->m_toColor = color;
-                action->m_blending = blending;
-                action->m_currentOpacity = action->m_fromOpacity = action->m_toOpacity = opacity;
-                action->m_playerColor = 0;
-                action->m_copyID = 0;
-                return action;
-            };
-            // The level's saved start colors, and the colors the editor is showing right now.
-            bool saved = apply(editor->m_levelSettings ? editor->m_levelSettings->m_effectManager : nullptr) != nullptr;
-            if (auto live = apply(editor->m_effectManager)) editor->m_effectManager->colorActionChanged(live);
+            bool saved = setChannelColor(editor, ch, color, blending, opacity);
             if (editor->m_objects) editor->updateObjectColors(editor->m_objects);
             if (!saved) return fail("Couldn't reach the level's color settings");
 
@@ -684,19 +731,18 @@ namespace dm {
             if (name == "delete_objects") return deleteObjects(args);
             if (name == "select_objects") return selectObjectsTool(args);
             if (name == "undo") return undoTool(args);
+            if (name == "get_style") return getStyleTool(args);
+            if (name == "decorate_with_style") return decorateWithStyleTool(args);
+            if (name == "open_styles_folder") return openStylesFolderTool(args);
             return fail("unknown tool " + name);
         }
     }
 
     ToolResult runToolOnMainThread(std::string const& name, matjson::Value const& args) {
-        auto promise = std::make_shared<std::promise<ToolResult>>();
-        auto future = promise->get_future();
-        queueInMainThread([promise, name, args] {
-            promise->set_value(runTool(name, args));
-        });
-        if (future.wait_for(std::chrono::seconds(30)) != std::future_status::ready) {
-            return fail("The game didn't answer within 30 seconds (is it frozen or still loading?)");
-        }
-        return future.get();
+        // Learning reads and analyses a whole level: that runs here, off the game's thread, so the game keeps going.
+        if (name == "learn_style") return learnStyleTool(args);
+        if (name == "list_styles") return listStylesTool(args);
+        if (name == "tag_style") return tagStyleTool(args);
+        return onMainThread([name, args] { return runTool(name, args); });
     }
 }

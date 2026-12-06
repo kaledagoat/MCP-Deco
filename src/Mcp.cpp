@@ -22,7 +22,18 @@ namespace dm {
             "Keep to a few color channels: set them with set_color_channel and give objects color / detail_color; "
             "channels 1-999 are free to use (check get_color_channels first so you don't overwrite ones the level "
             "already uses). Use z_layer B1-B5 to put decoration behind blocks and T1-T4 in front. The player sees "
-            "every change live, so work in small batches and look at a screenshot between steps.";
+            "every change live, so work in small batches and look at a screenshot between steps.\n"
+            "Style library: decoration styles learned from real, well-decorated levels, each tagged with themes "
+            "(hell, space, water, clean...). When the player asks for a look or a theme (\"hell themed deco for this "
+            "part\"), call list_styles, choose the styles whose tags and description fit (mixing two or three styles "
+            "of the same theme reads less machine-made than one), select or pick the blocks, and call "
+            "decorate_with_style. It stamps those creators' real motifs (what they put on block tops, sides, bottoms "
+            "and outer corners, plus background pieces) with their spacing and how much they left bare, and brings "
+            "their colours into free channels. Then look at a screenshot: change density (0.5 sparse, 1 like the "
+            "creator, 1.5 busy), turn parts on or off, or undo and try another seed. get_style shows a style's "
+            "palette, the pieces it uses (with sprite names), its layers and the creator's animation habits (pulse "
+            "fade timings and rhythm, move distances and easing, rotate speeds); match those when you add pieces "
+            "by hand, so everything belongs together. To add styles: open_styles_folder, then learn_style.";
 
         // Properties every placing tool takes for how its objects look.
         constexpr char const* kStyleProperties = R"({
@@ -197,8 +208,85 @@ namespace dm {
             }
         }
 
+        // The style library's tools (a separate literal: compilers limit the length of one string literal).
+        constexpr char const* kStyleTools = R"([
+          {
+            "name": "list_styles",
+            "title": "List decoration styles",
+            "description": "The decoration styles learned from levels, with their tags (themes), descriptions and size, every tag with the styles that have it, and level files in the styles folder that aren't learned yet.",
+            "inputSchema": {"type": "object", "properties": {"tag": {"type": "string", "description": "Only styles with this tag."}}},
+            "annotations": {"readOnlyHint": true}
+          },
+          {
+            "name": "get_style",
+            "title": "Read a decoration style",
+            "description": "One style in detail: its palette (colour per channel), the pieces each part uses (id, sprite name, how often), layers, how much of each part the creator decorated, the creator's animation habits (pulse fade-in/hold/fade-out and rhythm, move distance/duration/easing, rotate speed, alpha, colour changes) and example motifs (pieces with offsets u along the edge, v outward).",
+            "inputSchema": {"type": "object", "properties": {
+              "name": {"type": "string", "description": "Style name (from list_styles); close spellings work."},
+              "examples": {"type": "integer", "description": "Example motifs per part (0-10, default 3)."}
+            }, "required": ["name"]},
+            "annotations": {"readOnlyHint": true}
+          },
+          {
+            "name": "learn_style",
+            "title": "Learn a decoration style",
+            "description": "Learns a style from a decorated level: a .gdlvl or .gmd file in the styles folder (or a full path), every new level file in a folder (all=true for the styles folder), or the level open in the editor. Tags and a description come from the arguments, else from tags.json in the styles folder. A big level takes about a second.",
+            "inputSchema": {"type": "object", "properties": {
+              "file": {"type": "string", "description": "Level file name in the styles folder (extension optional) or a full path."},
+              "all": {"type": "boolean", "description": "Learn every level file in the styles folder that isn't learned yet."},
+              "folder": {"type": "string", "description": "Learn every level file in this folder instead."},
+              "relearn": {"type": "boolean", "description": "With all/folder: learn files again even if they were learned before."},
+              "from_open_level": {"type": "boolean", "description": "Learn from the level open in the editor."},
+              "name": {"type": "string", "description": "Style name (default: the level's name)."},
+              "tags": {"type": "array", "items": {"type": "string"}, "description": "Themes, e.g. [\"hell\", \"red\"]."},
+              "description": {"type": "string", "description": "What the style looks like, in the player's words."}
+            }}
+          },
+          {
+            "name": "tag_style",
+            "title": "Tag a decoration style",
+            "description": "Sets a style's tags (themes) and description, and keeps tags.json in step.",
+            "inputSchema": {"type": "object", "properties": {
+              "name": {"type": "string"},
+              "tags": {"type": "array", "items": {"type": "string"}, "description": "Replace all tags with these."},
+              "add_tags": {"type": "array", "items": {"type": "string"}},
+              "remove_tags": {"type": "array", "items": {"type": "string"}},
+              "description": {"type": "string"}
+            }, "required": ["name"]}
+          },
+          {
+            "name": "decorate_with_style",
+            "title": "Decorate in a learned style",
+            "description": "Decorates blocks the way the chosen styles' creators did: their motifs on block tops, sides, bottoms and outer corners (and optionally on the blocks themselves), background pieces in empty space, with their spacing and how often they left things bare. Several styles mix evenly. Colours: by default each colour the pieces use is given a channel here (one with the same colour if the level has it, else a free channel set to that colour). One undo step; the new objects are selected.",
+            "inputSchema": {"type": "object", "properties": {
+              "styles": {"type": "array", "items": {"type": "string"}, "description": "Style names to use."},
+              "tags": {"type": "array", "items": {"type": "string"}, "description": "Use every style with one of these tags (e.g. [\"hell\"])."},
+              "target": {"type": "string", "enum": ["selection", "area", "view"], "description": "Which blocks to decorate (default: the selection if anything is selected, else the area if given, else the view)."},
+              "area": "$AREA",
+              "parts": {"type": "object", "description": "Which parts to decorate.", "properties": {
+                "edges": {"type": "boolean", "description": "Block tops, sides and bottoms (default true)."},
+                "corners": {"type": "boolean", "description": "Outer corners (default true)."},
+                "on_blocks": {"type": "boolean", "description": "Pieces on the blocks' faces (default false)."},
+                "background": {"type": "boolean", "description": "Background pieces in empty space around them (default true)."}
+              }},
+              "density": {"type": "number", "description": "How much to decorate: 1 = as much as the creators did, 0.5 = half, up to 3."},
+              "seed": {"type": "integer", "description": "Random seed; the same seed gives the same result. Default: random (the answer says which)."},
+              "limit": {"type": "integer", "description": "Most objects to place (default 2000, at most 4000)."},
+              "palette": {"type": "string", "enum": ["import", "keep", "none"], "description": "import (default): bring the styles' colours in; keep: use the styles' channel numbers as they are; none: objects' default colours."},
+              "groups": {"type": "array", "items": {"type": "integer"}, "description": "Group IDs to put every new piece in (to animate them later)."}
+            }}
+          },
+          {
+            "name": "open_styles_folder",
+            "title": "Open the styles folder",
+            "description": "Opens the folder for level files to learn from (and its tags.json) in Explorer, and lists what's in it.",
+            "inputSchema": {"type": "object", "properties": {}}
+          }
+        ])";
+
         matjson::Value buildTools() {
             auto tools = parseOrNull(kTools);
+            for (auto const& tool : parseOrNull(kStyleTools)) tools.push(tool);
             auto area = parseOrNull(kAreaSchema);
             auto style = parseOrNull(kStyleProperties);
             expand(tools, area, style);

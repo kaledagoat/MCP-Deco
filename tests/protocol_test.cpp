@@ -32,7 +32,7 @@ int main() {
         auto const& tools = toolDefinitions();
         auto dumped = tools.dump(0);
         std::printf("\n%zu tools\n", tools.size());
-        expect(tools.isArray() && tools.size() == 12, "12 tools");
+        expect(tools.isArray() && tools.size() == 18, "18 tools");
         bool schemas = true;
         for (auto const& t : tools) {
             schemas = schemas && t["name"].isString() && t["description"].isString() && t["inputSchema"]["type"].asString().unwrapOr("") == "object";
@@ -66,7 +66,7 @@ int main() {
         expect(n.status == 202 && n.body.empty(), "a notification gets 202 and no body");
         expect(json(post(R"({"jsonrpc":"2.0","id":2,"method":"ping"})"))["result"].isObject(), "ping");
         auto list = json(post(R"({"jsonrpc":"2.0","id":3,"method":"tools/list"})"));
-        expect(list["result"]["tools"].size() == 12, "tools/list");
+        expect(list["result"]["tools"].size() == 18, "tools/list");
         auto missing = json(post(R"({"jsonrpc":"2.0","id":4,"method":"sampling/whatever"})"));
         expect(missing["error"]["code"].asInt().unwrapOr(0) == -32601, "an unknown method is -32601");
     }

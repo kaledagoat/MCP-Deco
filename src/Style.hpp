@@ -1,0 +1,113 @@
+#pragma once
+
+#include "LevelData.hpp"
+#include "Types.hpp"
+
+#include <matjson.hpp>
+
+#include <cstdint>
+#include <functional>
+#include <set>
+#include <string>
+#include <unordered_set>
+#include <vector>
+
+// Learning a decoration style from a finished level, and decorating with it.
+//
+// A style is a set of *motifs*: the actual groups of pieces a creator put on block tops, sides, bottoms and
+// outer corners, on top of blocks, and in background patches, each stored relative to its anchor (so it can
+// be stamped onto any block edge), with how often the creator repeated it and how often they left an edge bare.
+// Plus the palette (each channel's colour early in the level), layer habits, and the creator's animation
+// habits (pulse timings and rhythm, move/rotate/alpha/colour trigger settings).
+namespace dm {
+    enum class Kind : uint8_t { Solid, Hazard, Deco, Trigger, Other };
+
+    struct ObjInfo {
+        Kind kind = Kind::Other;
+        double w = 30, h = 30; // unscaled size in level units
+    };
+    using InfoFn = std::function<ObjInfo(int id)>;
+
+    // Fast set of solid 30x30 cells.
+    class CellSet {
+    public:
+        void add(int cx, int cy) { m_cells.insert(key(cx, cy)); }
+        bool has(int cx, int cy) const { return m_cells.contains(key(cx, cy)); }
+        size_t size() const { return m_cells.size(); }
+        template <class Fn>
+        void forEach(Fn&& fn) const {
+            for (auto k : m_cells) fn(static_cast<int>(k >> 32), static_cast<int>(static_cast<int32_t>(k & 0xffffffff)));
+        }
+        // Cells covered >= 40% by these rectangles.
+        static CellSet fromRects(std::vector<Rect> const& rects);
+
+    private:
+        static int64_t key(int cx, int cy) { return (static_cast<int64_t>(cx) << 32) | static_cast<uint32_t>(cy); }
+        std::unordered_set<int64_t> m_cells;
+    };
+
+    struct MotifPiece {
+        int id = 0;
+        double u = 0, v = 0;  // along the edge / outward from it (or relative to a patch / cell centre)
+        double rot = 0;       // relative to the anchor's rotation
+        double sx = 1, sy = 1;
+        bool fx = false, fy = false;
+        int color = 0, detail = 0, zLayer = 0, zOrder = 0;
+        bool hasZOrder = false;
+    };
+
+    struct Motif {
+        std::vector<MotifPiece> pieces;
+        int count = 1;  // how often this pattern appeared
+        int span = 1;   // how many 30-unit cells it covers along its edge (stamp every `span` edges)
+    };
+
+    struct MotifSet {
+        std::vector<Motif> motifs; // most common first
+        int anchorsSeen = 0;       // edges / corners / cells / patches that could have had decoration
+        int anchorsDecorated = 0;  // ... and how many did
+        double rate() const { return anchorsSeen ? double(anchorsDecorated) / anchorsSeen : 0; }
+    };
+
+    struct Style {
+        std::string name;
+        std::vector<std::string> tags;
+        std::string description; // what the person said the style is ("hell", "clean glow, solid colours")
+        std::string sourceLevel;
+        std::string sourceFile;
+        int objectCount = 0;
+        std::vector<ColorChannel> palette; // effective colours (after colour triggers near the start)
+        MotifSet top, side, bottom, corner, interior, background;
+        matjson::Value usage = matjson::Value::object();     // which objects / layers / colours each role uses
+        matjson::Value animation = matjson::Value::object(); // trigger habits
+    };
+
+    // Learns a style from a parsed level. `info` tells which ids are blocks, hazards, decoration.
+    Style learnStyle(LevelData const& level, InfoFn const& info, std::string name, std::vector<std::string> tags);
+
+    matjson::Value styleToJson(Style const& style);
+    bool styleFromJson(matjson::Value const& json, Style& out);
+
+    // A readable digest for the AI: palette, the pieces each role uses (with sprite names), layers, rates,
+    // animation habits, and a few example motifs.
+    matjson::Value styleSummary(Style const& style, std::function<std::string(int)> const& spriteName, int examples = 3);
+
+    // ---- decorating with one or more styles
+    struct ApplyOptions {
+        bool edges = true, corners = true, interior = false, background = true;
+        double density = 1.0;   // scales how much gets decorated (1 = as much as the creator did)
+        uint32_t seed = 1;
+        Rect area;              // where background patches may go
+        size_t limit = 3000;
+    };
+
+    struct ApplyResult {
+        std::vector<PlaceSpec> specs;
+        int edgesDecorated = 0, cornersDecorated = 0, cellsDecorated = 0, patchesDecorated = 0;
+        std::set<int> channels; // colour channels the placed pieces use (to import the palette)
+        std::vector<int> styleOf; // for each spec, which of the given styles it came from
+        bool truncated = false;
+    };
+
+    ApplyResult applyStyles(std::vector<Style const*> const& styles, CellSet const& solids, ApplyOptions const& options);
+}

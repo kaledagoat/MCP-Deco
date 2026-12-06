@@ -1,0 +1,936 @@
+// The style library: learn decoration styles from finished levels (.gdlvl / .gmd files, or the level that's
+// open), keep them with tags ("hell", "space"), and decorate blocks with one style or a mix of several.
+//
+// Files:
+//   <geode config>/starryprojection-dev.deco-mcp/styles/      level files to learn from, and tags.json
+//   <geode save>/starryprojection-dev.deco-mcp/learned-styles/ one JSON per learned style
+#include "EditorShared.hpp"
+#include "LevelData.hpp"
+#include "Style.hpp"
+
+#include <Geode/Geode.hpp>
+#include <asp/fs/std.hpp>
+#include <fmt/ranges.h>
+
+#include <algorithm>
+#include <cctype>
+#include <chrono>
+#include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <map>
+#include <memory>
+#include <mutex>
+#include <random>
+#include <sstream>
+#include <unordered_map>
+
+using namespace geode::prelude;
+
+namespace dm {
+    namespace {
+        using namespace ed;
+        namespace fs = std::filesystem;
+
+        constexpr size_t kDefaultLimit = 2000;
+        constexpr size_t kMaxLimit = 4000;
+
+        // ------------------------------------------------------------------ names and paths
+
+        std::string utf8(fs::path const& p) {
+            auto s = p.u8string();
+            return std::string(s.begin(), s.end());
+        }
+        fs::path pathOf(std::string const& s) {
+            return fs::path(std::u8string(s.begin(), s.end()));
+        }
+
+        fs::path modDir(asp::fs::Path const& dir, char const* sub) {
+            auto base = dir.toStdPath();
+            fs::path out = base ? (*base / sub) : fs::path(sub);
+            std::error_code ec;
+            fs::create_directories(out, ec);
+            return out;
+        }
+        fs::path stylesDir() {
+            return modDir(Mod::get()->getConfigDir(), "styles");
+        }
+        fs::path learnedDir() {
+            return modDir(Mod::get()->getSaveDir(), "learned-styles");
+        }
+        fs::path tagsFile() {
+            return stylesDir() / "tags.json";
+        }
+
+        // "GRIEF_2", "Grief 2" and "grief-2" all become "grief2".
+        std::string normal(std::string_view s) {
+            std::string out;
+            for (unsigned char c : s) {
+                if (std::isalnum(c)) out += static_cast<char>(std::tolower(c));
+                else if (c >= 0x80) out += static_cast<char>(c);
+            }
+            return out;
+        }
+        // A file name for a style: "KOCMOC UNLEASHED 2" -> "kocmoc-unleashed-2".
+        std::string slugOf(std::string_view s) {
+            std::string out;
+            bool dash = false;
+            for (unsigned char c : s) {
+                if (std::isalnum(c)) {
+                    if (dash && !out.empty()) out += '-';
+                    out += static_cast<char>(std::tolower(c));
+                    dash = false;
+                } else {
+                    dash = true;
+                }
+            }
+            if (out.empty()) out = "style";
+            if (out.size() > 60) out.resize(60);
+            return out;
+        }
+        std::string lower(std::string s) {
+            for (auto& c : s) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+            return s;
+        }
+        std::string unescapeXml(std::string s) {
+            static std::pair<char const*, char const*> const entities[] = {
+                { "&amp;", "&" }, { "&lt;", "<" }, { "&gt;", ">" }, { "&quot;", "\"" }, { "&apos;", "'" }
+            };
+            for (auto const& [from, to] : entities) {
+                for (size_t at = s.find(from); at != std::string::npos; at = s.find(from, at + 1)) s.replace(at, std::strlen(from), to);
+            }
+            return s;
+        }
+        std::string hexColor(int r, int g, int b) {
+            return fmt::format("#{:02x}{:02x}{:02x}", r, g, b);
+        }
+        bool isLevelFile(fs::path const& p) {
+            auto ext = lower(utf8(p.extension()));
+            return ext == ".gdlvl" || ext == ".gmd" || ext == ".txt";
+        }
+
+        std::vector<std::string> stringList(matjson::Value const& v) {
+            std::vector<std::string> out;
+            if (v.isString()) {
+                if (auto s = v.asString().unwrapOr(""); !s.empty()) out.push_back(s);
+            } else if (v.isArray()) {
+                for (auto const& e : v) {
+                    if (auto s = e.asString().unwrapOr(""); !s.empty()) out.push_back(s);
+                }
+            }
+            return out;
+        }
+        matjson::Value jsonList(std::vector<std::string> const& list) {
+            auto a = matjson::Value::array();
+            for (auto const& s : list) a.push(s);
+            return a;
+        }
+        void addUnique(std::vector<std::string>& list, std::string const& s) {
+            auto n = normal(s);
+            for (auto const& e : list) {
+                if (normal(e) == n) return;
+            }
+            list.push_back(s);
+        }
+
+        bool writeFile(fs::path const& path, std::string const& data) {
+            auto tmp = path;
+            tmp += ".tmp";
+            {
+                std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
+                if (!out) return false;
+                out.write(data.data(), static_cast<std::streamsize>(data.size()));
+                if (!out) return false;
+            }
+            std::error_code ec;
+            fs::rename(tmp, path, ec);
+            if (ec) {
+                fs::remove(path, ec);
+                fs::rename(tmp, path, ec);
+            }
+            return !ec;
+        }
+        std::optional<std::string> readFile(fs::path const& path) {
+            std::ifstream in(path, std::ios::binary);
+            if (!in) return std::nullopt;
+            std::stringstream ss;
+            ss << in.rdbuf();
+            return ss.str();
+        }
+
+        // ------------------------------------------------------------------ tags.json
+
+        // Level file name (or level name) -> tags and a description, written by the person (or by tag_style).
+        struct TagEntry {
+            std::vector<std::string> tags;
+            std::string description;
+        };
+
+        std::mutex& tagsMutex() {
+            static std::mutex m;
+            return m;
+        }
+
+        matjson::Value readTagsJson() {
+            auto text = readFile(tagsFile());
+            if (!text) return matjson::Value::object();
+            auto parsed = matjson::parse(*text);
+            if (!parsed || !parsed.unwrap().isObject()) return matjson::Value::object();
+            return parsed.unwrap();
+        }
+
+        std::optional<TagEntry> tagsFor(matjson::Value const& manifest, std::vector<std::string> const& keys) {
+            for (auto const& field : manifest) {
+                auto key = field.getKey();
+                if (!key || key->starts_with("_")) continue;
+                auto n = normal(*key);
+                if (n.empty()) continue;
+                bool match = false;
+                for (auto const& k : keys) match = match || (!k.empty() && normal(k) == n);
+                if (!match) continue;
+                TagEntry e;
+                if (field.isObject()) {
+                    e.tags = stringList(field["tags"]);
+                    e.description = field["description"].asString().unwrapOr("");
+                } else {
+                    e.tags = stringList(field);
+                }
+                return e;
+            }
+            return std::nullopt;
+        }
+
+        void writeTagsEntry(std::string const& key, TagEntry const& entry) {
+            std::lock_guard lock(tagsMutex());
+            auto manifest = readTagsJson();
+            std::string useKey = key;
+            for (auto const& field : manifest) {
+                if (auto k = field.getKey(); k && normal(*k) == normal(key)) useKey = *k;
+            }
+            auto e = matjson::Value::object();
+            e["tags"] = jsonList(entry.tags);
+            if (!entry.description.empty()) e["description"] = entry.description;
+            manifest[useKey] = e;
+            writeFile(tagsFile(), manifest.dump(4));
+        }
+
+        void ensureTagsTemplate() {
+            std::lock_guard lock(tagsMutex());
+            if (fs::exists(tagsFile())) return;
+            auto manifest = matjson::Value::object();
+            manifest["_help"] = "Level file name (without .gdlvl) or level name -> its tags and a short description. "
+                                "learn_style reads this; tag_style updates it.";
+            auto example = matjson::Value::object();
+            example["tags"] = jsonList({ "hell", "red", "dark" });
+            example["description"] = "dark red hell deco with fire and spikes";
+            manifest["Example Level 2"] = example;
+            writeFile(tagsFile(), manifest.dump(4));
+        }
+
+        // ------------------------------------------------------------------ the learned-style library
+
+        struct Entry {
+            fs::file_time_type time;
+            uintmax_t size = 0;
+            std::shared_ptr<Style const> style;
+        };
+        std::mutex& libraryMutex() {
+            static std::mutex m;
+            return m;
+        }
+        std::map<std::string, Entry>& libraryCache() {
+            static std::map<std::string, Entry> cache;
+            return cache;
+        }
+
+        // Every learned style, (re)loading files that changed. Sorted by name.
+        std::vector<std::shared_ptr<Style const>> allStyles() {
+            std::lock_guard lock(libraryMutex());
+            auto& cache = libraryCache();
+            std::set<std::string> seen;
+            std::error_code ec;
+            for (auto const& item : fs::directory_iterator(learnedDir(), ec)) {
+                if (!item.is_regular_file() || lower(utf8(item.path().extension())) != ".json") continue;
+                auto key = utf8(item.path());
+                seen.insert(key);
+                auto time = item.last_write_time(ec);
+                auto size = item.file_size(ec);
+                auto it = cache.find(key);
+                if (it != cache.end() && it->second.time == time && it->second.size == size) continue;
+                auto text = readFile(item.path());
+                if (!text) continue;
+                auto parsed = matjson::parse(*text);
+                if (!parsed) continue;
+                auto style = std::make_shared<Style>();
+                if (!styleFromJson(parsed.unwrap(), *style)) continue;
+                cache[key] = { time, size, style };
+            }
+            for (auto it = cache.begin(); it != cache.end();) {
+                it = seen.contains(it->first) ? std::next(it) : cache.erase(it);
+            }
+            std::vector<std::shared_ptr<Style const>> out;
+            for (auto const& [_, e] : cache) out.push_back(e.style);
+            std::sort(out.begin(), out.end(), [](auto const& a, auto const& b) { return lower(a->name) < lower(b->name); });
+            return out;
+        }
+
+        fs::path styleFileFor(Style const& s) {
+            return learnedDir() / (slugOf(s.name) + ".json");
+        }
+
+        bool saveStyle(Style const& s) {
+            bool ok = writeFile(styleFileFor(s), styleToJson(s).dump(0));
+            std::lock_guard lock(libraryMutex());
+            libraryCache().erase(utf8(styleFileFor(s))); // reload next time
+            return ok;
+        }
+
+        std::vector<std::string> styleNames(std::vector<std::shared_ptr<Style const>> const& all) {
+            std::vector<std::string> names;
+            for (auto const& s : all) names.push_back(s->name);
+            return names;
+        }
+
+        // By name: exact (ignoring case, spaces and punctuation), else the one style whose name contains it.
+        std::shared_ptr<Style const> findStyle(std::vector<std::shared_ptr<Style const>> const& all, std::string const& query, std::string& error) {
+            auto q = normal(query);
+            if (q.empty()) {
+                error = "no style name given";
+                return nullptr;
+            }
+            for (auto const& s : all) {
+                if (normal(s->name) == q || normal(slugOf(s->name)) == q) return s;
+            }
+            std::vector<std::shared_ptr<Style const>> partial;
+            for (auto const& s : all) {
+                if (normal(s->name).find(q) != std::string::npos) partial.push_back(s);
+            }
+            if (partial.size() == 1) return partial[0];
+            if (partial.empty()) {
+                error = fmt::format("No learned style called \"{}\". Learned styles: {}", query,
+                    all.empty() ? std::string("none yet (use learn_style)") : fmt::format("{}", fmt::join(styleNames(all), ", ")));
+            } else {
+                error = fmt::format("\"{}\" matches several styles: {}", query, fmt::join(styleNames(partial), ", "));
+            }
+            return nullptr;
+        }
+
+        bool hasTag(Style const& s, std::string const& tag) {
+            auto t = normal(tag);
+            for (auto const& own : s.tags) {
+                if (normal(own) == t) return true;
+            }
+            return false;
+        }
+
+        matjson::Value styleBrief(Style const& s) {
+            auto o = matjson::Value::object();
+            o["name"] = s.name;
+            o["tags"] = jsonList(s.tags);
+            if (!s.description.empty()) o["description"] = s.description;
+            o["source_level"] = s.sourceLevel;
+            o["objects_in_level"] = s.objectCount;
+            auto motifs = matjson::Value::object();
+            motifs["top_edges"] = static_cast<int>(s.top.motifs.size());
+            motifs["side_edges"] = static_cast<int>(s.side.motifs.size());
+            motifs["bottom_edges"] = static_cast<int>(s.bottom.motifs.size());
+            motifs["outer_corners"] = static_cast<int>(s.corner.motifs.size());
+            motifs["on_blocks"] = static_cast<int>(s.interior.motifs.size());
+            motifs["background"] = static_cast<int>(s.background.motifs.size());
+            o["motifs"] = motifs;
+            o["palette_channels"] = static_cast<int>(s.palette.size());
+            return o;
+        }
+
+        // ------------------------------------------------------------------ reading level files
+
+        std::string trimmed(std::string_view s) {
+            size_t a = 0, b = s.size();
+            while (a < b && std::isspace(static_cast<unsigned char>(s[a]))) ++a;
+            while (b > a && std::isspace(static_cast<unsigned char>(s[b - 1]))) --b;
+            return std::string(s.substr(a, b - a));
+        }
+        bool looksCompressed(std::string_view s) {
+            return s.starts_with("H4sI") || s.starts_with("eJ");
+        }
+        std::string inflate(std::string const& data) {
+            return ZipUtils::decompressString(data, false, 0);
+        }
+
+        // A .gdlvl (compressed .gmd), a .gmd (plist) or a plain level string. Fills `name` from the file if it has one.
+        std::optional<LevelData> readLevelFile(fs::path const& file, std::string& name, std::string& error) {
+            auto raw = readFile(file);
+            if (!raw) {
+                error = "can't read " + utf8(file);
+                return std::nullopt;
+            }
+            auto text = trimmed(*raw);
+            if (looksCompressed(text)) {
+                text = inflate(text);
+                if (text.empty()) {
+                    error = "couldn't decompress " + utf8(file.filename());
+                    return std::nullopt;
+                }
+            }
+            std::string levelString;
+            if (text.find("<k>k4</k>") != std::string::npos || text.find("<plist") != std::string::npos) {
+                std::string compressed;
+                if (!extractPlistLevel(text, name, compressed)) {
+                    error = utf8(file.filename()) + " has no level data in it (no k4 key)";
+                    return std::nullopt;
+                }
+                name = unescapeXml(name);
+                levelString = trimmed(compressed);
+                if (looksCompressed(levelString)) levelString = inflate(levelString);
+            } else {
+                levelString = std::move(text);
+            }
+            if (levelString.find(';') == std::string::npos) {
+                error = utf8(file.filename()) + " doesn't look like a Geometry Dash level";
+                return std::nullopt;
+            }
+            auto level = parseLevelString(levelString);
+            if (level.objects.empty()) {
+                error = utf8(file.filename()) + " has no objects";
+                return std::nullopt;
+            }
+            level.name = name;
+            return level;
+        }
+
+        // What each object id is (block, hazard, decoration) and its size: the game's own table, copied once on the
+        // main thread so learning can run on the server's thread.
+        std::shared_ptr<std::unordered_map<int, ObjInfo> const> objectInfo(std::string& error) {
+            static std::mutex mutex;
+            static std::shared_ptr<std::unordered_map<int, ObjInfo> const> table;
+            std::lock_guard lock(mutex);
+            if (table) return table;
+            auto built = std::make_shared<std::unordered_map<int, ObjInfo>>();
+            auto result = onMainThread([built] {
+                for (auto const& e : catalog()) (*built)[e.id] = { kindEnum(e.kind), e.w > 0 ? e.w : 30.0, e.h > 0 ? e.h : 30.0 };
+                return ok(matjson::Value());
+            });
+            if (result.isError) {
+                error = result.text;
+                return nullptr;
+            }
+            table = built;
+            return table;
+        }
+
+        InfoFn infoFn(std::shared_ptr<std::unordered_map<int, ObjInfo> const> table) {
+            return [table](int id) -> ObjInfo {
+                if (isTriggerId(id)) return { Kind::Trigger, 30, 30 };
+                auto it = table->find(id);
+                return it == table->end() ? ObjInfo { Kind::Other, 30, 30 } : it->second;
+            };
+        }
+
+        struct LearnInput {
+            std::string fileName;  // "" when learning the open level
+            std::string levelName; // from the file / editor
+            std::string fallbackName;
+        };
+
+        // Learns, applies tags (arguments first, then tags.json), saves. Returns a short report.
+        matjson::Value learnOne(LevelData const& level, LearnInput const& in, matjson::Value const& args, bool single,
+            InfoFn const& info, std::string& error) {
+            auto t0 = std::chrono::steady_clock::now();
+            std::string name = single ? strArg(args, "name", "") : "";
+            auto fileStem = in.fileName.empty() ? std::string() : utf8(pathOf(in.fileName).stem());
+            auto manifest = [&] {
+                std::lock_guard lock(tagsMutex());
+                return readTagsJson();
+            }();
+            auto entry = tagsFor(manifest, { name, in.levelName, fileStem });
+            if (name.empty()) name = !in.levelName.empty() ? in.levelName : (!fileStem.empty() ? fileStem : in.fallbackName);
+
+            std::vector<std::string> tags = single ? stringList(args["tags"]) : std::vector<std::string>();
+            if (tags.empty() && entry) tags = entry->tags;
+            auto style = learnStyle(level, info, name, tags);
+            style.description = single ? strArg(args, "description", "") : "";
+            if (style.description.empty() && entry) style.description = entry->description;
+            style.sourceFile = in.fileName;
+            if (style.sourceLevel.empty()) style.sourceLevel = in.levelName;
+
+            if (!saveStyle(style)) {
+                error = "couldn't save the learned style to " + utf8(styleFileFor(style));
+                return matjson::Value();
+            }
+            // Keep tags.json in step when the tags came from the arguments.
+            if (single && (args.contains("tags") || args.contains("description")) && !in.fileName.empty()) {
+                writeTagsEntry(fileStem, { style.tags, style.description });
+            }
+            auto out = styleBrief(style);
+            out["learned_in_ms"] = static_cast<int>(
+                std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count());
+            if (style.tags.empty()) out["note"] = "No tags yet: add some with tag_style so themed requests can find it.";
+            return out;
+        }
+
+        // ------------------------------------------------------------------ palette import
+
+        struct ColorKey {
+            int r = 255, g = 255, b = 255;
+            bool blending = false;
+            double opacity = 1;
+            bool operator==(ColorKey const& o) const {
+                return r == o.r && g == o.g && b == o.b && blending == o.blending && std::abs(opacity - o.opacity) < 0.02;
+            }
+        };
+
+        // The colour a style's channel had (following copies), or white when the level never set it.
+        ColorKey styleColor(Style const& s, int channel, int& playerColor) {
+            playerColor = 0;
+            ColorKey key;
+            int ch = channel;
+            bool first = true;
+            for (int depth = 0; depth < 6; ++depth) {
+                ColorChannel const* found = nullptr;
+                for (auto const& c : s.palette) {
+                    if (c.channel == ch) found = &c;
+                }
+                if (!found) return key;
+                if (first) {
+                    key.blending = found->blending;
+                    key.opacity = found->opacity;
+                    first = false;
+                }
+                if (found->playerColor == 1 || found->playerColor == 2) {
+                    playerColor = found->playerColor;
+                    return key;
+                }
+                if (found->copyOf > 0 && found->copyOf != ch) {
+                    ch = found->copyOf;
+                    continue;
+                }
+                key.r = found->r;
+                key.g = found->g;
+                key.b = found->b;
+                return key;
+            }
+            return key;
+        }
+
+        // Colours this level already gives its channels 1-999 (only channels in use).
+        std::map<int, ColorKey> levelColors(LevelEditorLayer* editor, std::set<int> const& used) {
+            std::map<int, ColorKey> out;
+            for (int ch : used) {
+                if (ch >= 1 && ch <= 999) out[ch] = ColorKey {};
+            }
+            auto manager = editor->m_levelSettings ? editor->m_levelSettings->m_effectManager : nullptr;
+            if (!manager) return out;
+            for (auto a : manager->m_colorActionVector) {
+                if (!a || !out.contains(a->m_colorID)) continue;
+                if (a->m_copyID || a->m_playerColor) {
+                    out.erase(a->m_colorID); // follows something else: never reuse it
+                    continue;
+                }
+                out[a->m_colorID] = { a->m_fromColor.r, a->m_fromColor.g, a->m_fromColor.b, a->m_blending, a->m_fromOpacity };
+            }
+            return out;
+        }
+    }
+
+    // ====================================================================== tools
+
+    ToolResult listStylesTool(matjson::Value const& args) {
+        auto all = allStyles();
+        auto tagFilter = strArg(args, "tag", "");
+        auto styles = matjson::Value::array();
+        std::map<std::string, std::vector<std::string>> byTag;
+        std::set<std::string> learnedFiles;
+        for (auto const& s : all) {
+            if (!s->sourceFile.empty()) learnedFiles.insert(normal(s->sourceFile));
+            for (auto const& t : s->tags) byTag[lower(t)].push_back(s->name);
+            if (!tagFilter.empty() && !hasTag(*s, tagFilter)) continue;
+            styles.push(styleBrief(*s));
+        }
+        auto tags = matjson::Value::object();
+        for (auto const& [t, names] : byTag) tags[t] = jsonList(names);
+
+        auto waiting = matjson::Value::array();
+        std::error_code ec;
+        for (auto const& item : fs::directory_iterator(stylesDir(), ec)) {
+            if (!item.is_regular_file() || !isLevelFile(item.path())) continue;
+            auto file = utf8(item.path().filename());
+            if (!learnedFiles.contains(normal(file))) waiting.push(file);
+        }
+
+        auto out = matjson::Value::object();
+        out["styles"] = styles;
+        out["tags"] = tags;
+        out["level_files_not_learned_yet"] = waiting;
+        out["styles_folder"] = utf8(stylesDir());
+        out["tags_file"] = utf8(tagsFile());
+        if (all.empty()) {
+            out["note"] = "No styles learned yet. Put .gdlvl/.gmd level files in the styles folder (open_styles_folder) "
+                          "and call learn_style with all=true, or learn from the open level with from_open_level=true.";
+        } else if (!tagFilter.empty() && styles.size() == 0) {
+            out["note"] = fmt::format("No style is tagged \"{}\"; see `tags` for the tags there are.", tagFilter);
+        }
+        return ok(out);
+    }
+
+    ToolResult learnStyleTool(matjson::Value const& args) {
+        static std::mutex learning;
+        std::unique_lock busy(learning, std::try_to_lock);
+        if (!busy.owns_lock()) return fail("Already learning a style; wait for that to finish.");
+
+        std::string error;
+        auto table = objectInfo(error);
+        if (!table) return fail("Couldn't read the game's object table: " + error);
+        auto info = infoFn(table);
+
+        auto results = matjson::Value::array();
+        auto problems = matjson::Value::array();
+
+        // ---- the level open in the editor
+        if (boolArg(args, "from_open_level", false)) {
+            struct Open {
+                std::string text, name;
+            };
+            auto open = std::make_shared<Open>();
+            auto got = onMainThread([open] {
+                std::string err;
+                auto editor = editorFor(false, err);
+                if (!editor) return fail(err);
+                open->text = editor->getLevelString();
+                if (editor->m_level) open->name = editor->m_level->m_levelName;
+                return ok(matjson::Value());
+            });
+            if (got.isError) return got;
+            auto level = parseLevelString(open->text);
+            if (level.objects.empty()) return fail("The open level has no objects to learn from.");
+            level.name = open->name;
+            auto report = learnOne(level, { "", open->name, "Open level" }, args, true, info, error);
+            if (!error.empty()) return fail(error);
+            results.push(report);
+        } else {
+            // ---- level files
+            std::vector<fs::path> files;
+            bool const all = boolArg(args, "all", false) || args.contains("folder");
+            bool const relearn = boolArg(args, "relearn", false);
+            if (all) {
+                auto folder = args.contains("folder") ? pathOf(strArg(args, "folder", "")) : stylesDir();
+                std::error_code ec;
+                if (!fs::is_directory(folder, ec)) return fail("Not a folder: " + utf8(folder));
+                std::set<std::string> learned;
+                if (!relearn) {
+                    for (auto const& s : allStyles()) {
+                        if (!s->sourceFile.empty()) learned.insert(normal(s->sourceFile));
+                    }
+                }
+                for (auto const& item : fs::directory_iterator(folder, ec)) {
+                    if (!item.is_regular_file() || !isLevelFile(item.path())) continue;
+                    if (learned.contains(normal(utf8(item.path().filename())))) continue;
+                    files.push_back(item.path());
+                }
+                std::sort(files.begin(), files.end());
+                if (files.empty()) {
+                    auto note = matjson::Value::object();
+                    note["note"] = fmt::format(
+                        "Nothing new to learn in {} (every level file there is learned already; pass relearn=true to redo them).", utf8(folder));
+                    return ok(note);
+                }
+            } else {
+                auto file = strArg(args, "file", "");
+                if (file.empty()) return fail("Say what to learn from: file, all=true, folder, or from_open_level=true.");
+                auto path = pathOf(file);
+                std::error_code ec;
+                if (!path.is_absolute() || !fs::exists(path, ec)) {
+                    // A name in the styles folder, with or without its extension, roughly spelled.
+                    path.clear();
+                    auto want = normal(utf8(pathOf(file).stem()));
+                    std::vector<fs::path> partial;
+                    for (auto const& item : fs::directory_iterator(stylesDir(), ec)) {
+                        if (!item.is_regular_file() || !isLevelFile(item.path())) continue;
+                        auto stem = normal(utf8(item.path().stem()));
+                        if (stem == want) path = item.path();
+                        else if (stem.find(want) != std::string::npos) partial.push_back(item.path());
+                    }
+                    if (path.empty() && partial.size() == 1) path = partial[0];
+                    if (path.empty()) {
+                        return fail(fmt::format("No level file \"{}\" in {} (call list_styles to see the files there).", file, utf8(stylesDir())));
+                    }
+                }
+                files.push_back(path);
+            }
+
+            bool const single = files.size() == 1 && !all;
+            for (auto const& file : files) {
+                std::string name, err;
+                auto level = readLevelFile(file, name, err);
+                if (!level) {
+                    problems.push(err);
+                    continue;
+                }
+                auto report = learnOne(*level, { utf8(file.filename()), name, utf8(file.stem()) }, args, single, info, err);
+                if (!err.empty()) {
+                    problems.push(err);
+                    continue;
+                }
+                report["file"] = utf8(file.filename());
+                results.push(report);
+            }
+        }
+
+        auto out = matjson::Value::object();
+        out["learned"] = results;
+        if (problems.size()) out["problems"] = problems;
+        out["next"] = "get_style shows a style's palette, pieces and animation habits; decorate_with_style uses it.";
+        if (results.size() == 0) return { out.dump(0), true };
+        return ok(out);
+    }
+
+    ToolResult getStyleTool(matjson::Value const& args) {
+        auto all = allStyles();
+        std::string error;
+        auto style = findStyle(all, strArg(args, "name", ""), error);
+        if (!style) return fail(error);
+        int examples = std::clamp(intArg(args, "examples", 3), 0, 10);
+        return ok(styleSummary(*style, [](int id) { return spriteOf(id); }, examples));
+    }
+
+    ToolResult tagStyleTool(matjson::Value const& args) {
+        auto all = allStyles();
+        std::string error;
+        auto found = findStyle(all, strArg(args, "name", ""), error);
+        if (!found) return fail(error);
+        Style style = *found;
+        if (args.contains("tags")) style.tags.clear();
+        for (auto const& t : stringList(args["tags"])) addUnique(style.tags, lower(t));
+        for (auto const& t : stringList(args["add_tags"])) addUnique(style.tags, lower(t));
+        for (auto const& t : stringList(args["remove_tags"])) {
+            std::erase_if(style.tags, [&](std::string const& own) { return normal(own) == normal(t); });
+        }
+        if (args.contains("description")) style.description = strArg(args, "description", "");
+        if (!saveStyle(style)) return fail("couldn't save the style");
+        auto key = style.sourceFile.empty() ? style.name : utf8(pathOf(style.sourceFile).stem());
+        writeTagsEntry(key, { style.tags, style.description });
+        return ok(styleBrief(style));
+    }
+
+    ToolResult openStylesFolderTool(matjson::Value const&) {
+        ensureTagsTemplate();
+        auto dir = stylesDir();
+        bool opened = utils::file::openFolder(asp::fs::Path(utf8(dir)));
+        auto files = matjson::Value::array();
+        std::error_code ec;
+        for (auto const& item : fs::directory_iterator(dir, ec)) {
+            if (item.is_regular_file()) files.push(utf8(item.path().filename()));
+        }
+        auto out = matjson::Value::object();
+        out["styles_folder"] = utf8(dir);
+        out["opened_in_explorer"] = opened;
+        out["files"] = files;
+        out["tags_file"] = utf8(tagsFile());
+        out["how"] = "Put .gdlvl or .gmd level files here (GDShare exports), write their tags in tags.json, then call "
+                     "learn_style with all=true.";
+        return ok(out);
+    }
+
+    ToolResult decorateWithStyleTool(matjson::Value const& args) {
+        std::string error;
+        auto editor = editorFor(true, error);
+        if (!editor) return fail(error);
+
+        // ---- which styles
+        auto all = allStyles();
+        if (all.empty()) return fail("No styles learned yet. Use learn_style first (list_styles shows what's there).");
+        std::vector<std::shared_ptr<Style const>> chosen;
+        auto addStyle = [&](std::shared_ptr<Style const> const& s) {
+            if (std::find(chosen.begin(), chosen.end(), s) == chosen.end()) chosen.push_back(s);
+        };
+        for (auto const& name : stringList(args["styles"])) {
+            auto s = findStyle(all, name, error);
+            if (!s) return fail(error);
+            addStyle(s);
+        }
+        auto tags = stringList(args["tags"]);
+        for (auto const& tag : tags) {
+            bool any = false;
+            for (auto const& s : all) {
+                if (hasTag(*s, tag)) {
+                    addStyle(s);
+                    any = true;
+                }
+            }
+            if (!any) {
+                std::set<std::string> known;
+                for (auto const& s : all) {
+                    for (auto const& t : s->tags) known.insert(lower(t));
+                }
+                return fail(fmt::format("No style is tagged \"{}\". Tags: {}", tag,
+                    known.empty() ? std::string("none (tag styles with tag_style)") : fmt::format("{}", fmt::join(known, ", "))));
+            }
+        }
+        if (chosen.empty()) return fail("Name the styles to use (styles) or a theme (tags).");
+        if (chosen.size() > 6) chosen.resize(6);
+        std::vector<Style const*> styles;
+        for (auto const& s : chosen) styles.push_back(s.get());
+
+        // ---- which blocks
+        auto target = strArg(args, "target", "");
+        auto area = areaArg(args);
+        auto selected = selectedObjects(editor);
+        if (target.empty()) target = area ? "area" : (selected.empty() ? "view" : "selection");
+        std::vector<GameObject*> objs;
+        Rect region;
+        if (target == "selection") {
+            objs = selected;
+        } else if (target == "area") {
+            if (!area) return fail("target \"area\" needs an area {x1,y1,x2,y2}");
+            region = *area;
+            objs = objectsIn(editor, region);
+        } else if (target == "view") {
+            region = viewRect(editor, true);
+            objs = objectsIn(editor, region);
+        } else {
+            return fail("target must be selection, area or view");
+        }
+        auto rects = solidRects(objs);
+        auto solids = CellSet::fromRects(rects);
+        if (solids.size() == 0) {
+            return fail(fmt::format("There are no blocks in the {} to decorate. Select the blocks (or give an area with blocks in it).", target));
+        }
+        if (target == "selection") {
+            auto b = boundsOf(objs);
+            region = { b->minX - 30, b->minY - 90, b->maxX + 30, b->maxY + 270 };
+        }
+        Rect bg = area ? *area : region;
+        bg.minY = std::max(0.0, bg.minY);
+
+        // ---- decorate
+        ApplyOptions o;
+        auto parts = args["parts"];
+        auto part = [&](char const* key, bool def) { return parts.isObject() && parts.contains(key) ? parts[key].asBool().unwrapOr(def) : def; };
+        o.edges = part("edges", true);
+        o.corners = part("corners", true);
+        o.interior = part("on_blocks", false);
+        o.background = part("background", true);
+        o.density = std::clamp(numArg(args, "density", 1.0), 0.05, 3.0);
+        o.seed = static_cast<uint32_t>(intArg(args, "seed", static_cast<int>(std::random_device {}() & 0x7fffffff)));
+        o.area = bg;
+        o.limit = static_cast<size_t>(std::clamp(intArg(args, "limit", static_cast<int>(kDefaultLimit)), 1, static_cast<int>(kMaxLimit)));
+        auto applied = applyStyles(styles, solids, o);
+
+        // Pieces the editor can't place here (never expected, but a style file could be edited by hand).
+        std::map<int, bool> placeable;
+        std::set<int> skippedIds;
+        std::vector<PlaceSpec> specs;
+        std::vector<int> styleOf;
+        for (size_t i = 0; i < applied.specs.size(); ++i) {
+            int id = applied.specs[i].id;
+            if (!placeable.contains(id)) placeable[id] = !checkPlaceable(id).has_value();
+            if (!placeable[id]) {
+                skippedIds.insert(id);
+                continue;
+            }
+            specs.push_back(applied.specs[i]);
+            styleOf.push_back(applied.styleOf[i]);
+        }
+        if (specs.empty()) {
+            return fail("The styles had nothing to put on these blocks (try a higher density, more parts, or other blocks).");
+        }
+
+        // ---- groups for later animation
+        std::vector<int> groups;
+        if (args["groups"].isArray()) {
+            for (auto const& g : args["groups"]) {
+                int id = static_cast<int>(g.asInt().unwrapOr(0));
+                if (id < 1 || id > 9999) return fail(fmt::format("group {} is out of range (1-9999)", id));
+                groups.push_back(id);
+            }
+        }
+        for (auto& s : specs) s.groups = groups;
+
+        // ---- colours
+        auto palette = strArg(args, "palette", "import");
+        auto channels = matjson::Value::array();
+        if (palette == "none") {
+            for (auto& s : specs) s.color = s.detailColor = 0;
+        } else if (palette == "import") {
+            auto used = usedChannels(editor);
+            auto existing = levelColors(editor, used);
+            std::set<int> taken = used;
+            std::map<std::pair<int, int>, int> mapping; // (style, its channel) -> channel here
+            std::vector<std::pair<std::pair<int, int>, size_t>> order;
+            for (size_t i = 0; i < specs.size(); ++i) {
+                for (int ch : { specs[i].color, specs[i].detailColor }) {
+                    if (ch >= 1 && ch <= 999 && !mapping.contains({ styleOf[i], ch })) {
+                        mapping[{ styleOf[i], ch }] = 0;
+                        order.push_back({ { styleOf[i], ch }, i });
+                    }
+                }
+            }
+            for (auto const& [key, _] : order) {
+                auto const& style = *styles[key.first];
+                int player = 0;
+                auto color = styleColor(style, key.second, player);
+                int target = 0;
+                std::string how;
+                if (player) {
+                    target = player == 1 ? 1005 : 1006;
+                    how = player == 1 ? "player colour 1" : "player colour 2";
+                } else {
+                    for (auto const& [ch, c] : existing) {
+                        if (c == color) {
+                            target = ch;
+                            how = "same colour already in this level";
+                            break;
+                        }
+                    }
+                    if (!target) {
+                        target = !taken.contains(key.second) ? key.second : 0;
+                        for (int ch = 1; !target && ch <= 999; ++ch) {
+                            if (!taken.contains(ch)) target = ch;
+                        }
+                        if (!target) return fail("Every colour channel 1-999 is already used in this level.");
+                        setChannelColor(editor, target, { static_cast<GLubyte>(color.r), static_cast<GLubyte>(color.g), static_cast<GLubyte>(color.b) },
+                            color.blending, static_cast<float>(color.opacity));
+                        taken.insert(target);
+                        existing[target] = color;
+                        how = "new channel set to the style's colour";
+                    }
+                }
+                mapping[key] = target;
+                auto c = matjson::Value::object();
+                c["style"] = style.name;
+                c["style_channel"] = key.second;
+                c["channel"] = target;
+                c["color"] = hexColor(color.r, color.g, color.b);
+                if (color.blending) c["blending"] = true;
+                if (color.opacity < 0.999) c["opacity"] = std::round(color.opacity * 100) / 100;
+                c["how"] = how;
+                channels.push(c);
+            }
+            for (size_t i = 0; i < specs.size(); ++i) {
+                if (auto it = mapping.find({ styleOf[i], specs[i].color }); it != mapping.end()) specs[i].color = it->second;
+                if (auto it = mapping.find({ styleOf[i], specs[i].detailColor }); it != mapping.end()) specs[i].detailColor = it->second;
+            }
+            if (editor->m_objects) editor->updateObjectColors(editor->m_objects);
+        } else if (palette != "keep") {
+            return fail("palette must be import, keep or none");
+        }
+
+        auto extra = matjson::Value::object();
+        auto names = matjson::Value::array();
+        for (auto s : styles) names.push(s->name);
+        extra["styles"] = names;
+        extra["target"] = target;
+        auto counts = matjson::Value::object();
+        counts["edges"] = applied.edgesDecorated;
+        counts["corners"] = applied.cornersDecorated;
+        counts["on_blocks"] = applied.cellsDecorated;
+        counts["background_patches"] = applied.patchesDecorated;
+        extra["decorated"] = counts;
+        extra["seed"] = static_cast<int>(o.seed);
+        if (channels.size()) extra["colour_channels"] = channels;
+        if (applied.truncated) extra["truncated"] = fmt::format("Stopped at the limit of {} objects.", o.limit);
+        if (!skippedIds.empty()) extra["skipped_ids"] = fmt::format("{}", fmt::join(skippedIds, ", "));
+        extra["tip"] = "Take a screenshot to judge it. Not right? undo, then try another seed, a different density, or other parts.";
+        auto result = placeBatch(editor, std::move(specs), "styled decoration", extra);
+        return result;
+    }
+}

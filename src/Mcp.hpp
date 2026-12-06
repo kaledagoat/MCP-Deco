@@ -26,5 +26,5 @@ namespace dm {
     // Handles one HTTP request to the MCP endpoint.
     HttpReply handleMcpRequest(HttpRequest const& request, ToolRunner const& runner);
 
-    inline constexpr char const* kServerVersion = "1.0.0";
+    inline constexpr char const* kServerVersion = "1.1.0";
 }

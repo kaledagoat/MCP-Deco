@@ -29,4 +29,14 @@ Then ask, for example: *"Look at my selection and outline the blocks with a cyan
 - Place objects, trace block edges, fill or scatter an area
 - Set and read color channels, select, delete and undo
 
+## Styles learned from real levels
+
+Give it well-decorated levels and it learns how they're decorated: what the creator put on block tops, sides, bottoms and corners, what's in the background, their spacing and colours, and how they animate (pulses, moves, rotations).
+
+1. Export levels as **.gdlvl** (GDShare) and put them in the styles folder: ask the AI to *open the styles folder*. It's `geode/config/starryprojection-dev.deco-mcp/styles`.
+2. Optional: write their themes in `tags.json` in the same folder, e.g. `"GRIEF 2": { "tags": ["hell"] }`.
+3. Ask: *"Learn all the styles"*, then *"Hell themed deco for this part"*.
+
+Styles mix: *"use the space styles on these blocks"* blends every style tagged space.
+
 Every change is **one undo step** (Ctrl+Z) and selects what it added, so you can check it. It never places triggers or gameplay objects (portals, pads, orbs, coins).

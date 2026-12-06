@@ -28,7 +28,7 @@ async def main(url: str) -> int:
             tools = await session.list_tools()
             names = [t.name for t in tools.tools]
             print("tools:", ", ".join(names))
-            expect(len(names) == 12 and "trace_edges" in names, "12 tools listed, schemas accepted by the client")
+            expect(len(names) == 18 and "decorate_with_style" in names, "18 tools listed, schemas accepted by the client")
 
             state = await session.call_tool("get_editor_state", {"screenshot": True})
             kinds = [c.type for c in state.content]

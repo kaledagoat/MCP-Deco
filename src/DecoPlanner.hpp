@@ -24,7 +24,7 @@ namespace dm {
     };
 
     // How every placed object should look (id aside).
-    struct Style {
+    struct PieceLook {
         double scaleX = 1, scaleY = 1;
         bool flipX = false, flipY = false;
         int color = 0, detailColor = 0, zLayer = 0, zOrder = 0;
@@ -42,7 +42,7 @@ namespace dm {
         int step = 1;               // every n-th exposed edge along a run
         int cornerObjectId = 0;     // optional piece on outer corners (rotation: top-right 0, then clockwise)
         double cornerRotationOffset = 0;
-        Style style;
+        PieceLook style;
     };
     std::vector<PlaceSpec> traceEdges(SolidGrid const& grid, EdgeOptions const& options);
 
@@ -63,7 +63,7 @@ namespace dm {
         double rotationJitter = 0;      // +- degrees
         double scaleMin = 1, scaleMax = 1;
         uint32_t seed = 1;
-        Style style;
+        PieceLook style;
     };
     std::vector<PlaceSpec> fillArea(SolidGrid const& grid, FillOptions const& options, size_t limit);
 }

@@ -23,7 +23,7 @@ namespace dm {
         }
     }
 
-    PlaceSpec Style::apply(int id, double x, double y, double rotation) const {
+    PlaceSpec PieceLook::apply(int id, double x, double y, double rotation) const {
         PlaceSpec p;
         p.id = id;
         p.x = x;

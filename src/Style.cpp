@@ -1,0 +1,1037 @@
+#include "Style.hpp"
+
+#include "ObjectString.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <map>
+#include <random>
+#include <unordered_map>
+
+namespace dm {
+    namespace {
+        constexpr double kHalf = kGrid / 2.0;
+        constexpr double kEdgeBandOut = 36;   // how far outside an edge a piece still belongs to it
+        constexpr double kEdgeBandIn = 8;     // ... and how far inside the block
+        constexpr double kCornerReach = 24;
+        constexpr double kPatch = 90;         // background patches are 3x3 cells
+        constexpr size_t kKeepEdgeMotifs = 60;
+        constexpr size_t kKeepCornerMotifs = 40;
+        constexpr size_t kKeepInteriorMotifs = 60;
+        constexpr size_t kKeepPatches = 160;
+        constexpr size_t kMaxPiecesPerMotif = 40;
+
+        // Edge / corner frames. Side 0 = top (normal up), then clockwise: right, bottom, left. Each frame is the
+        // top frame turned clockwise by `base` degrees (the game's rotation direction).
+        struct Frame {
+            double tx, ty, nx, ny, base;
+        };
+        constexpr Frame kFrames[4] = {
+            { 1, 0, 0, 1, 0 }, { 0, -1, 1, 0, 90 }, { -1, 0, 0, -1, 180 }, { 0, 1, -1, 0, 270 },
+        };
+        // Outer corners: top-right, bottom-right, bottom-left, top-left (diagonal direction from the block).
+        constexpr int kCornerDir[4][2] = { { 1, 1 }, { 1, -1 }, { -1, -1 }, { -1, 1 } };
+
+        double norm360(double a) {
+            a = std::fmod(a, 360.0);
+            if (a < 0) a += 360.0;
+            if (a >= 359.95) a = 0;
+            return a;
+        }
+        double round1(double v) {
+            return std::round(v * 10.0) / 10.0;
+        }
+        int cellOf(double v) {
+            return static_cast<int>(std::floor(v / kGrid));
+        }
+        double centerOf(int c) {
+            return c * kGrid + kHalf;
+        }
+
+        MotifPiece makePiece(LevelObject const& o, double u, double v, double baseRot) {
+            MotifPiece p;
+            p.id = o.id;
+            p.u = round1(u);
+            p.v = round1(v);
+            p.rot = round1(norm360(o.rotation - baseRot));
+            p.sx = o.scaleX;
+            p.sy = o.scaleY;
+            p.fx = o.flipX;
+            p.fy = o.flipY;
+            p.color = o.color;
+            p.detail = o.detailColor;
+            p.zLayer = o.zLayer;
+            p.zOrder = o.zOrder;
+            p.hasZOrder = o.hasZOrder;
+            return p;
+        }
+
+        // Same pieces at about the same place = the same motif.
+        std::string signature(std::vector<MotifPiece> pieces) {
+            std::sort(pieces.begin(), pieces.end(), [](auto const& a, auto const& b) {
+                return std::tie(a.id, a.u, a.v) < std::tie(b.id, b.u, b.v);
+            });
+            std::string s;
+            char buf[96];
+            for (auto const& p : pieces) {
+                std::snprintf(buf, sizeof buf, "%d:%d:%d:%d:%d;", p.id, static_cast<int>(std::lround(p.u / 4)),
+                    static_cast<int>(std::lround(p.v / 4)), static_cast<int>(std::lround(p.rot / 30)) % 12,
+                    static_cast<int>(std::lround(std::log2(std::max(0.05, std::fabs(p.sx * p.sy))) * 2)));
+                s += buf;
+            }
+            return s;
+        }
+
+        // How many 30-unit cells a motif covers along u (its anchor's direction).
+        int spanOf(std::vector<MotifPiece> const& pieces, std::unordered_map<int, ObjInfo> const& info) {
+            double extent = 0;
+            for (auto const& p : pieces) {
+                auto it = info.find(p.id);
+                double w = it == info.end() ? 30 : it->second.w, h = it == info.end() ? 30 : it->second.h;
+                double r = p.rot * 3.14159265358979 / 180.0;
+                double half = (std::fabs(std::cos(r)) * w * std::fabs(p.sx) + std::fabs(std::sin(r)) * h * std::fabs(p.sy)) / 2.0;
+                extent = std::max(extent, std::fabs(p.u) + half);
+            }
+            return std::clamp(static_cast<int>(std::lround(2.0 * extent / kGrid)), 1, 12);
+        }
+
+        struct MotifBank {
+            std::unordered_map<std::string, Motif> bySig;
+            std::unordered_map<std::string, std::vector<int>> periods;
+            std::vector<std::string> order;
+
+            // `period`: how many cells further along its row the next decorated anchor was (0 = unknown).
+            void add(std::vector<MotifPiece> pieces, std::unordered_map<int, ObjInfo> const& info, int period = 0) {
+                if (pieces.empty()) return;
+                if (pieces.size() > kMaxPiecesPerMotif) pieces.resize(kMaxPiecesPerMotif);
+                auto sig = signature(pieces);
+                if (period > 0) periods[sig].push_back(period);
+                auto it = bySig.find(sig);
+                if (it != bySig.end()) {
+                    it->second.count++;
+                    return;
+                }
+                Motif m;
+                m.span = spanOf(pieces, info);
+                m.pieces = std::move(pieces);
+                bySig.emplace(sig, std::move(m));
+                order.push_back(sig);
+            }
+
+            std::vector<Motif> top(size_t keep) const {
+                // Patterns the creator repeated come first (most repeated first). Detailed styles where every
+                // edge is unique fill the rest with an even sample from across the whole level, not just its start.
+                std::vector<std::pair<std::string const*, Motif const*>> repeated, unique, all;
+                for (auto const& sig : order) (bySig.at(sig).count > 1 ? repeated : unique).push_back({ &sig, &bySig.at(sig) });
+                std::stable_sort(repeated.begin(), repeated.end(), [](auto const& a, auto const& b) { return a.second->count > b.second->count; });
+                all = repeated;
+                if (all.size() < keep && !unique.empty()) {
+                    size_t const want = std::min(keep - all.size(), unique.size());
+                    for (size_t i = 0; i < want; ++i) all.push_back(unique[i * unique.size() / want]);
+                }
+                std::vector<Motif> out;
+                for (size_t i = 0; i < all.size() && i < keep; ++i) {
+                    Motif m = *all[i].second;
+                    // How far apart the creator actually repeated it beats a guess from the pieces' size.
+                    auto it = periods.find(*all[i].first);
+                    if (it != periods.end() && !it->second.empty()) {
+                        auto p = it->second;
+                        std::sort(p.begin(), p.end());
+                        m.span = std::clamp(p[p.size() / 2], 1, 12);
+                    }
+                    out.push_back(std::move(m));
+                }
+                return out;
+            }
+        };
+
+        struct Quartiles {
+            std::vector<double> v;
+            void add(double x) { v.push_back(x); }
+            matjson::Value json() {
+                auto o = matjson::Value::object();
+                if (v.empty()) return o;
+                std::sort(v.begin(), v.end());
+                o["median"] = round1(v[v.size() / 2] * 100) / 100;
+                o["low"] = round1(v[v.size() / 4] * 100) / 100;
+                o["high"] = round1(v[3 * v.size() / 4] * 100) / 100;
+                return o;
+            }
+        };
+
+        template <class K>
+        matjson::Value topCounts(std::map<K, int> const& counts, size_t keep, std::function<matjson::Value(K const&)> const& label) {
+            std::vector<std::pair<K, int>> sorted(counts.begin(), counts.end());
+            std::stable_sort(sorted.begin(), sorted.end(), [](auto const& a, auto const& b) { return a.second > b.second; });
+            auto arr = matjson::Value::array();
+            for (size_t i = 0; i < sorted.size() && i < keep; ++i) {
+                auto e = matjson::Value::array();
+                e.push(label(sorted[i].first));
+                e.push(sorted[i].second);
+                arr.push(e);
+            }
+            return arr;
+        }
+
+        std::string hexColor(int r, int g, int b) {
+            char buf[16];
+            std::snprintf(buf, sizeof buf, "#%02X%02X%02X", r & 255, g & 255, b & 255);
+            return buf;
+        }
+
+        double num(std::map<int, std::string> const& kv, int key, double def = 0) {
+            auto it = kv.find(key);
+            if (it == kv.end() || it->second.empty()) return def;
+            return std::atof(it->second.c_str());
+        }
+
+        char const* easingName(int e) {
+            static char const* names[] = { "none", "ease in out", "ease in", "ease out", "elastic in out", "elastic in",
+                "elastic out", "bounce in out", "bounce in", "bounce out", "exp in out", "exp in", "exp out",
+                "sine in out", "sine in", "sine out", "back in out", "back in", "back out" };
+            return e >= 0 && e <= 18 ? names[e] : "other";
+        }
+
+        // ---- palette: header colours, overridden by colour triggers near the start of the level
+        std::vector<ColorChannel> effectivePalette(LevelData const& level) {
+            std::map<int, ColorChannel> byChannel;
+            for (auto const& c : level.colors) byChannel[c.channel] = c;
+            std::map<int, std::pair<double, LevelObject const*>> earliest;
+            for (auto const& o : level.objects) {
+                if (o.id != 899) continue;
+                int ch = static_cast<int>(num(o.trigger, 23, 0));
+                if (ch <= 0 || o.x > 600) continue;
+                auto it = earliest.find(ch);
+                if (it == earliest.end() || o.x < it->second.first) earliest[ch] = { o.x, &o };
+            }
+            for (auto const& [ch, e] : earliest) {
+                auto const& kv = e.second->trigger;
+                auto& c = byChannel[ch];
+                c.channel = ch;
+                c.r = static_cast<int>(num(kv, 7, c.r));
+                c.g = static_cast<int>(num(kv, 8, c.g));
+                c.b = static_cast<int>(num(kv, 9, c.b));
+                c.blending = num(kv, 17, c.blending ? 1 : 0) != 0;
+                c.opacity = num(kv, 35, c.opacity);
+                c.copyOf = static_cast<int>(num(kv, 50, 0));
+            }
+            std::vector<ColorChannel> out;
+            for (auto const& [ch, c] : byChannel) out.push_back(c);
+            return out;
+        }
+
+        // ---- the creator's animation habits
+        matjson::Value animationHabits(LevelData const& level) {
+            std::map<int, int> counts;
+            std::map<std::string, int> pulseFades, moveEase, rotateEase;
+            std::map<int, int> pulseSpacing, colorTargets;
+            std::map<std::string, int> pulseColors;
+            Quartiles moveDur, moveDist, rotDeg, rotDur, alphaDur, alphaOp, colorDur, spawnDelay, pulseFadeOut;
+            int pulseToGroup = 0, pulseToChannel = 0, moveX = 0, moveY = 0, moveBoth = 0, spins = 0, sways = 0;
+            int spawnTriggered = 0, touchTriggered = 0, total = 0;
+            std::vector<double> pulseXs;
+
+            for (auto const& o : level.objects) {
+                if (o.trigger.empty()) continue;
+                ++total;
+                counts[o.id]++;
+                auto const& kv = o.trigger;
+                if (num(kv, 62) != 0) ++spawnTriggered;
+                if (num(kv, 11) != 0) ++touchTriggered;
+                switch (o.id) {
+                    case 1006: {
+                        char buf[64];
+                        std::snprintf(buf, sizeof buf, "%g/%g/%g", num(kv, 45), num(kv, 46), num(kv, 47));
+                        pulseFades[buf]++;
+                        pulseFadeOut.add(num(kv, 47));
+                        if (num(kv, 52) != 0) ++pulseToGroup;
+                        else ++pulseToChannel;
+                        if (num(kv, 48) == 0) pulseColors[hexColor(static_cast<int>(num(kv, 7, 255)), static_cast<int>(num(kv, 8, 255)), static_cast<int>(num(kv, 9, 255)))]++;
+                        if (num(kv, 62) == 0) pulseXs.push_back(o.x);
+                        break;
+                    }
+                    case 901: {
+                        double dx = num(kv, 28), dy = num(kv, 29);
+                        moveDur.add(num(kv, 10));
+                        moveDist.add(std::fabs(dx) + std::fabs(dy));
+                        if (dx != 0 && dy != 0) ++moveBoth;
+                        else if (dx != 0) ++moveX;
+                        else if (dy != 0) ++moveY;
+                        moveEase[easingName(static_cast<int>(num(kv, 30)))]++;
+                        break;
+                    }
+                    case 1346: {
+                        double deg = num(kv, 68) + 360 * num(kv, 69);
+                        rotDeg.add(deg);
+                        rotDur.add(num(kv, 10));
+                        if (std::fabs(deg) >= 360) ++spins;
+                        else if (std::fabs(deg) <= 45) ++sways;
+                        rotateEase[easingName(static_cast<int>(num(kv, 30)))]++;
+                        break;
+                    }
+                    case 1007:
+                        alphaDur.add(num(kv, 10));
+                        alphaOp.add(num(kv, 35, 1));
+                        break;
+                    case 899:
+                        colorDur.add(num(kv, 10));
+                        colorTargets[static_cast<int>(num(kv, 23))]++;
+                        break;
+                    case 1268:
+                        spawnDelay.add(num(kv, 63));
+                        break;
+                    default: break;
+                }
+            }
+            std::sort(pulseXs.begin(), pulseXs.end());
+            for (size_t i = 1; i < pulseXs.size(); ++i) {
+                double gap = pulseXs[i] - pulseXs[i - 1];
+                if (gap >= 1 && gap <= 1200) pulseSpacing[static_cast<int>(std::lround(gap))]++;
+            }
+
+            auto out = matjson::Value::object();
+            out["triggers"] = total;
+            out["spawn_triggered"] = spawnTriggered;
+            out["touch_triggered"] = touchTriggered;
+            auto names = [](int id) -> matjson::Value {
+                switch (id) {
+                    case 899: return "color"; case 901: return "move"; case 1006: return "pulse"; case 1007: return "alpha";
+                    case 1049: return "toggle"; case 1268: return "spawn"; case 1346: return "rotate"; case 1347: return "follow";
+                    default: return id;
+                }
+            };
+            out["types"] = topCounts<int>(counts, 12, names);
+
+            auto pulse = matjson::Value::object();
+            pulse["count"] = counts[1006];
+            pulse["to_group"] = pulseToGroup;
+            pulse["to_channel"] = pulseToChannel;
+            pulse["fade_in_hold_fade_out"] = topCounts<std::string>(pulseFades, 6, [](auto const& s) { return matjson::Value(s); });
+            pulse["fade_out"] = pulseFadeOut.json();
+            pulse["colors"] = topCounts<std::string>(pulseColors, 5, [](auto const& s) { return matjson::Value(s); });
+            pulse["spacing_units"] = topCounts<int>(pulseSpacing, 5, [](int g) { return matjson::Value(g); });
+            out["pulse"] = pulse;
+
+            auto move = matjson::Value::object();
+            move["count"] = counts[901];
+            move["duration"] = moveDur.json();
+            move["distance"] = moveDist.json();
+            move["easing"] = topCounts<std::string>(moveEase, 5, [](auto const& s) { return matjson::Value(s); });
+            move["axis"] = matjson::Value::object();
+            move["axis"]["x"] = moveX;
+            move["axis"]["y"] = moveY;
+            move["axis"]["both"] = moveBoth;
+            out["move"] = move;
+
+            auto rotate = matjson::Value::object();
+            rotate["count"] = counts[1346];
+            rotate["degrees"] = rotDeg.json();
+            rotate["duration"] = rotDur.json();
+            rotate["spins"] = spins;
+            rotate["small_sways"] = sways;
+            rotate["easing"] = topCounts<std::string>(rotateEase, 4, [](auto const& s) { return matjson::Value(s); });
+            out["rotate"] = rotate;
+
+            auto alpha = matjson::Value::object();
+            alpha["count"] = counts[1007];
+            alpha["duration"] = alphaDur.json();
+            alpha["opacity"] = alphaOp.json();
+            out["alpha"] = alpha;
+
+            auto color = matjson::Value::object();
+            color["count"] = counts[899];
+            color["duration"] = colorDur.json();
+            color["targets"] = topCounts<int>(colorTargets, 8, [](int c) { return matjson::Value(c); });
+            out["color"] = color;
+
+            out["toggle_count"] = counts[1049];
+            auto spawn = matjson::Value::object();
+            spawn["count"] = counts[1268];
+            spawn["delay"] = spawnDelay.json();
+            out["spawn"] = spawn;
+            return out;
+        }
+
+        // ---- motif (de)serialisation
+        matjson::Value pieceJson(MotifPiece const& p) {
+            auto a = matjson::Value::array();
+            a.push(p.id);
+            a.push(p.u);
+            a.push(p.v);
+            a.push(p.rot);
+            a.push(round1(p.sx * 100) / 100);
+            a.push(round1(p.sy * 100) / 100);
+            a.push((p.fx ? 1 : 0) | (p.fy ? 2 : 0) | (p.hasZOrder ? 4 : 0));
+            a.push(p.color);
+            a.push(p.detail);
+            a.push(p.zLayer);
+            a.push(p.zOrder);
+            return a;
+        }
+
+        bool pieceFrom(matjson::Value const& a, MotifPiece& p) {
+            if (!a.isArray() || a.size() < 11) return false;
+            p.id = static_cast<int>(a[0].asInt().unwrapOr(0));
+            p.u = a[1].asDouble().unwrapOr(0);
+            p.v = a[2].asDouble().unwrapOr(0);
+            p.rot = a[3].asDouble().unwrapOr(0);
+            p.sx = a[4].asDouble().unwrapOr(1);
+            p.sy = a[5].asDouble().unwrapOr(1);
+            int flags = static_cast<int>(a[6].asInt().unwrapOr(0));
+            p.fx = flags & 1;
+            p.fy = flags & 2;
+            p.hasZOrder = flags & 4;
+            p.color = static_cast<int>(a[7].asInt().unwrapOr(0));
+            p.detail = static_cast<int>(a[8].asInt().unwrapOr(0));
+            p.zLayer = static_cast<int>(a[9].asInt().unwrapOr(0));
+            p.zOrder = static_cast<int>(a[10].asInt().unwrapOr(0));
+            return p.id > 0;
+        }
+
+        matjson::Value setJson(MotifSet const& s) {
+            auto o = matjson::Value::object();
+            o["seen"] = s.anchorsSeen;
+            o["decorated"] = s.anchorsDecorated;
+            auto motifs = matjson::Value::array();
+            for (auto const& m : s.motifs) {
+                auto mj = matjson::Value::object();
+                mj["n"] = m.count;
+                mj["span"] = m.span;
+                auto pieces = matjson::Value::array();
+                for (auto const& p : m.pieces) pieces.push(pieceJson(p));
+                mj["p"] = pieces;
+                motifs.push(mj);
+            }
+            o["motifs"] = motifs;
+            return o;
+        }
+
+        void setFrom(matjson::Value const& o, MotifSet& s) {
+            s.anchorsSeen = static_cast<int>(o["seen"].asInt().unwrapOr(0));
+            s.anchorsDecorated = static_cast<int>(o["decorated"].asInt().unwrapOr(0));
+            s.motifs.clear();
+            if (!o["motifs"].isArray()) return;
+            for (auto const& mj : o["motifs"]) {
+                Motif m;
+                m.count = static_cast<int>(mj["n"].asInt().unwrapOr(1));
+                m.span = std::clamp(static_cast<int>(mj["span"].asInt().unwrapOr(1)), 1, 12);
+                if (mj["p"].isArray()) {
+                    for (auto const& pj : mj["p"]) {
+                        MotifPiece p;
+                        if (pieceFrom(pj, p)) m.pieces.push_back(p);
+                    }
+                }
+                if (!m.pieces.empty()) s.motifs.push_back(std::move(m));
+            }
+        }
+    }
+
+    // ------------------------------------------------------------------ CellSet
+
+    CellSet CellSet::fromRects(std::vector<Rect> const& rects) {
+        CellSet out;
+        constexpr double kMinCover = 0.4 * kGrid * kGrid;
+        for (auto const& r : rects) {
+            if (!r.valid()) continue;
+            int x0 = cellOf(r.minX + 0.01), x1 = cellOf(r.maxX - 0.01);
+            int y0 = cellOf(r.minY + 0.01), y1 = cellOf(r.maxY - 0.01);
+            if (x1 - x0 > 400 || y1 - y0 > 400) continue;
+            for (int cx = x0; cx <= x1; ++cx) {
+                for (int cy = y0; cy <= y1; ++cy) {
+                    double ox = std::min(r.maxX, (cx + 1) * kGrid) - std::max(r.minX, cx * kGrid);
+                    double oy = std::min(r.maxY, (cy + 1) * kGrid) - std::max(r.minY, cy * kGrid);
+                    if (ox > 0 && oy > 0 && ox * oy >= kMinCover) out.add(cx, cy);
+                }
+            }
+        }
+        return out;
+    }
+
+    // ------------------------------------------------------------------ learning
+
+    Style learnStyle(LevelData const& level, InfoFn const& infoFn, std::string name, std::vector<std::string> tags) {
+        Style style;
+        style.name = std::move(name);
+        style.tags = std::move(tags);
+        style.sourceLevel = level.name;
+        style.objectCount = static_cast<int>(level.objects.size());
+        style.palette = effectivePalette(level);
+        style.animation = animationHabits(level);
+
+        std::unordered_map<int, ObjInfo> info;
+        for (auto const& o : level.objects) {
+            if (!info.contains(o.id)) info[o.id] = infoFn ? infoFn(o.id) : ObjInfo {};
+        }
+
+        // Blocks
+        std::vector<Rect> solidRects;
+        for (auto const& o : level.objects) {
+            auto const& in = info[o.id];
+            if (in.kind != Kind::Solid) continue;
+            double w = in.w * std::fabs(o.scaleX), h = in.h * std::fabs(o.scaleY);
+            double r = norm360(o.rotation);
+            if (std::fabs(r - 90) < 1 || std::fabs(r - 270) < 1) std::swap(w, h);
+            solidRects.push_back({ o.x - w / 2, o.y - h / 2, o.x + w / 2, o.y + h / 2 });
+        }
+        CellSet solids = CellSet::fromRects(solidRects);
+
+        // Every decoration piece goes to its nearest anchor: a block edge, an outer corner, a block it sits on,
+        // or (away from blocks) a background patch.
+        std::map<std::tuple<int, int, int>, std::vector<MotifPiece>> edgePieces;   // (cx, cy, side)
+        std::map<std::tuple<int, int, int>, std::vector<MotifPiece>> cornerPieces; // (cx, cy, corner)
+        std::map<std::pair<int, int>, std::vector<MotifPiece>> cellPieces;
+        std::map<std::pair<int, int>, std::vector<MotifPiece>> patchPieces;
+        std::map<int, int> roleIds[4], roleLayers[4], roleColors[4]; // edge, corner, on-block, background
+        double bgMinX = 1e18, bgMaxX = -1e18;
+
+        auto note = [&](int role, LevelObject const& o) {
+            roleIds[role][o.id]++;
+            roleLayers[role][o.zLayer]++;
+            if (o.color) roleColors[role][o.color]++;
+        };
+
+        for (auto const& o : level.objects) {
+            if (info[o.id].kind != Kind::Deco) continue;
+            int const cx = cellOf(o.x), cy = cellOf(o.y);
+            double const dx = o.x - centerOf(cx), dy = o.y - centerOf(cy);
+
+            if (solids.has(cx, cy)) {
+                // On a block: near an exposed edge it belongs to that edge, otherwise to the block itself.
+                int best = -1;
+                double bestV = -1e9;
+                for (int s = 0; s < 4; ++s) {
+                    auto const& f = kFrames[s];
+                    if (solids.has(cx + static_cast<int>(f.nx), cy + static_cast<int>(f.ny))) continue;
+                    double v = dx * f.nx + dy * f.ny - kHalf;
+                    if (v >= -kEdgeBandIn && v > bestV) {
+                        bestV = v;
+                        best = s;
+                    }
+                }
+                if (best >= 0) {
+                    auto const& f = kFrames[best];
+                    edgePieces[{ cx, cy, best }].push_back(makePiece(o, dx * f.tx + dy * f.ty, bestV, f.base));
+                    note(0, o);
+                }
+                else {
+                    cellPieces[{ cx, cy }].push_back(makePiece(o, dx, dy, 0));
+                    note(2, o);
+                }
+                continue;
+            }
+
+            // In open space: the closest block edge (within reach) or outer corner, else background.
+            double bestDist = 1e9;
+            int kind = 0; // 1 edge, 2 corner
+            std::tuple<int, int, int> key;
+            MotifPiece piece;
+            for (int s = 0; s < 4; ++s) {
+                auto const& f = kFrames[s];
+                // the block would be on the opposite side of this edge's normal
+                for (int k = 1; k <= 2; ++k) {
+                    int bx = cx - static_cast<int>(f.nx) * k, by = cy - static_cast<int>(f.ny) * k;
+                    if (k == 2 && solids.has(cx - static_cast<int>(f.nx), cy - static_cast<int>(f.ny))) break;
+                    if (!solids.has(bx, by)) continue;
+                    double mx = centerOf(bx) + f.nx * kHalf, my = centerOf(by) + f.ny * kHalf;
+                    double v = (o.x - mx) * f.nx + (o.y - my) * f.ny;
+                    double u = (o.x - mx) * f.tx + (o.y - my) * f.ty;
+                    if (v >= 0 && v <= kEdgeBandOut && std::fabs(u) <= kGrid && v < bestDist) {
+                        bestDist = v;
+                        kind = 1;
+                        key = { bx, by, s };
+                        piece = makePiece(o, u, v, f.base);
+                    }
+                    break;
+                }
+            }
+            for (int c = 0; c < 4; ++c) {
+                int ddx = -kCornerDir[c][0], ddy = -kCornerDir[c][1]; // from the piece towards the block
+                int bx = cx + ddx, by = cy + ddy;
+                if (!solids.has(bx, by) || solids.has(bx + kCornerDir[c][0], by) || solids.has(bx, by + kCornerDir[c][1])) continue;
+                double vx = centerOf(bx) + kCornerDir[c][0] * kHalf, vy = centerOf(by) + kCornerDir[c][1] * kHalf;
+                double dist = std::hypot(o.x - vx, o.y - vy);
+                if (dist <= kCornerReach && dist < bestDist) {
+                    auto const& f = kFrames[c];
+                    bestDist = dist;
+                    kind = 2;
+                    key = { bx, by, c };
+                    piece = makePiece(o, (o.x - vx) * f.tx + (o.y - vy) * f.ty, (o.x - vx) * f.nx + (o.y - vy) * f.ny, f.base);
+                }
+            }
+            if (kind == 1) {
+                edgePieces[key].push_back(piece);
+                note(0, o);
+            }
+            else if (kind == 2) {
+                cornerPieces[key].push_back(piece);
+                note(1, o);
+            }
+            else {
+                int px = static_cast<int>(std::floor(o.x / kPatch)), py = static_cast<int>(std::floor(o.y / kPatch));
+                patchPieces[{ px, py }].push_back(makePiece(o, o.x - (px * kPatch + kPatch / 2), o.y - (py * kPatch + kPatch / 2), 0));
+                note(3, o);
+                bgMinX = std::min(bgMinX, o.x);
+                bgMaxX = std::max(bgMaxX, o.x);
+            }
+        }
+
+        // Motif banks
+        MotifBank topBank, sideBank, bottomBank, cornerBank, cellBank;
+        int exposed[4] = { 0, 0, 0, 0 }, corners = 0;
+        solids.forEach([&](int cx, int cy) {
+            for (int s = 0; s < 4; ++s) {
+                if (!solids.has(cx + static_cast<int>(kFrames[s].nx), cy + static_cast<int>(kFrames[s].ny))) exposed[s]++;
+            }
+            for (int c = 0; c < 4; ++c) {
+                int ex = kCornerDir[c][0], ey = kCornerDir[c][1];
+                if (!solids.has(cx + ex, cy) && !solids.has(cx, cy + ey) && !solids.has(cx + ex, cy + ey)) corners++;
+            }
+        });
+        int decoratedEdges[4] = { 0, 0, 0, 0 };
+        // Period: walk along the edge's row to the next decorated edge (only while the edge stays exposed).
+        auto edgePeriod = [&](int cx, int cy, int s) {
+            auto const& f = kFrames[s];
+            int const tx = static_cast<int>(f.tx), ty = static_cast<int>(f.ty);
+            int const nx = static_cast<int>(f.nx), ny = static_cast<int>(f.ny);
+            for (int k = 1; k <= 12; ++k) {
+                int x = cx + tx * k, y = cy + ty * k;
+                if (!solids.has(x, y) || solids.has(x + nx, y + ny)) return 0;
+                if (edgePieces.contains({ x, y, s })) return k;
+            }
+            return 0;
+        };
+        for (auto& [key, pieces] : edgePieces) {
+            auto [cx, cy, s] = key;
+            decoratedEdges[s]++;
+            int period = edgePeriod(cx, cy, s);
+            (s == 0 ? topBank : s == 2 ? bottomBank : sideBank).add(pieces, info, period);
+        }
+        for (auto& [key, pieces] : cornerPieces) cornerBank.add(pieces, info);
+        for (auto& [key, pieces] : cellPieces) {
+            int period = 0;
+            for (int k = 1; k <= 12; ++k) {
+                if (!solids.has(key.first + k, key.second)) break;
+                if (cellPieces.contains({ key.first + k, key.second })) {
+                    period = k;
+                    break;
+                }
+            }
+            cellBank.add(pieces, info, period);
+        }
+
+        auto finish = [](MotifBank const& bank, size_t keep, int seen, int decorated) {
+            MotifSet s;
+            s.motifs = bank.top(keep);
+            s.anchorsSeen = seen;
+            s.anchorsDecorated = std::min(decorated, seen);
+            return s;
+        };
+        style.top = finish(topBank, kKeepEdgeMotifs, exposed[0], decoratedEdges[0]);
+        style.side = finish(sideBank, kKeepEdgeMotifs, exposed[1] + exposed[3], decoratedEdges[1] + decoratedEdges[3]);
+        style.bottom = finish(bottomBank, kKeepEdgeMotifs, exposed[2], decoratedEdges[2]);
+        style.corner = finish(cornerBank, kKeepCornerMotifs, corners, static_cast<int>(cornerPieces.size()));
+        style.interior = finish(cellBank, kKeepInteriorMotifs, static_cast<int>(solids.size()), static_cast<int>(cellPieces.size()));
+
+        // Background: a spread-out sample of real patches, and how much of the open space has any.
+        {
+            int seen = 0, decorated = 0;
+            if (bgMaxX >= bgMinX) {
+                int px0 = static_cast<int>(std::floor(bgMinX / kPatch)), px1 = static_cast<int>(std::floor(bgMaxX / kPatch));
+                for (int px = px0; px <= px1; ++px) {
+                    for (int py = 0; py < 12; ++py) { // y 0..1080: the part of the level you play through
+                        bool hasSolid = false;
+                        for (int i = 0; i < 3 && !hasSolid; ++i) {
+                            for (int j = 0; j < 3 && !hasSolid; ++j) hasSolid = solids.has(px * 3 + i, py * 3 + j);
+                        }
+                        if (hasSolid) continue;
+                        ++seen;
+                        if (patchPieces.contains({ px, py })) ++decorated;
+                    }
+                }
+            }
+            std::vector<std::vector<MotifPiece>*> all;
+            for (auto& [key, pieces] : patchPieces) {
+                if (key.second >= -1 && key.second < 14) all.push_back(&pieces);
+            }
+            MotifSet bg;
+            size_t const n = all.size();
+            size_t const take = std::min(n, kKeepPatches);
+            for (size_t i = 0; i < take; ++i) {
+                auto& pieces = *all[i * n / take];
+                Motif m;
+                m.pieces = pieces;
+                if (m.pieces.size() > kMaxPiecesPerMotif) m.pieces.resize(kMaxPiecesPerMotif);
+                bg.motifs.push_back(std::move(m));
+            }
+            bg.anchorsSeen = seen;
+            bg.anchorsDecorated = std::min(decorated, seen);
+            style.background = std::move(bg);
+        }
+
+        // What each role uses
+        static char const* roles[4] = { "edges", "corners", "on_blocks", "background" };
+        auto usage = matjson::Value::object();
+        for (int r = 0; r < 4; ++r) {
+            auto role = matjson::Value::object();
+            role["ids"] = topCounts<int>(roleIds[r], 15, [](int id) { return matjson::Value(id); });
+            role["layers"] = topCounts<int>(roleLayers[r], 6, [](int z) { return matjson::Value(zLayerName(z)); });
+            role["colors"] = topCounts<int>(roleColors[r], 8, [](int c) { return matjson::Value(c); });
+            usage[roles[r]] = role;
+        }
+        style.usage = usage;
+        return style;
+    }
+
+    // ------------------------------------------------------------------ JSON
+
+    matjson::Value styleToJson(Style const& s) {
+        auto o = matjson::Value::object();
+        o["format"] = 1;
+        o["name"] = s.name;
+        auto tags = matjson::Value::array();
+        for (auto const& t : s.tags) tags.push(t);
+        o["tags"] = tags;
+        if (!s.description.empty()) o["description"] = s.description;
+        o["source_level"] = s.sourceLevel;
+        if (!s.sourceFile.empty()) o["source_file"] = s.sourceFile;
+        o["objects"] = s.objectCount;
+        auto pal = matjson::Value::array();
+        for (auto const& c : s.palette) {
+            auto e = matjson::Value::array();
+            e.push(c.channel);
+            e.push(hexColor(c.r, c.g, c.b));
+            e.push(c.blending ? 1 : 0);
+            e.push(round1(c.opacity * 100) / 100);
+            e.push(c.copyOf);
+            e.push(c.playerColor);
+            pal.push(e);
+        }
+        o["palette"] = pal;
+        auto motifs = matjson::Value::object();
+        motifs["top"] = setJson(s.top);
+        motifs["side"] = setJson(s.side);
+        motifs["bottom"] = setJson(s.bottom);
+        motifs["corner"] = setJson(s.corner);
+        motifs["on_blocks"] = setJson(s.interior);
+        motifs["background"] = setJson(s.background);
+        o["motifs"] = motifs;
+        o["usage"] = s.usage;
+        o["animation"] = s.animation;
+        return o;
+    }
+
+    bool styleFromJson(matjson::Value const& o, Style& s) {
+        if (!o.isObject() || o["format"].asInt().unwrapOr(0) != 1) return false;
+        s.name = o["name"].asString().unwrapOr("");
+        s.tags.clear();
+        if (o["tags"].isArray()) {
+            for (auto const& t : o["tags"]) s.tags.push_back(t.asString().unwrapOr(""));
+        }
+        s.sourceLevel = o["source_level"].asString().unwrapOr("");
+        s.description = o["description"].asString().unwrapOr("");
+        s.sourceFile = o["source_file"].asString().unwrapOr("");
+        s.objectCount = static_cast<int>(o["objects"].asInt().unwrapOr(0));
+        s.palette.clear();
+        if (o["palette"].isArray()) {
+            for (auto const& e : o["palette"]) {
+                if (!e.isArray() || e.size() < 6) continue;
+                ColorChannel c;
+                c.channel = static_cast<int>(e[0].asInt().unwrapOr(0));
+                auto hex = e[1].asString().unwrapOr("#FFFFFF");
+                unsigned long v = std::strtoul(hex.c_str() + (hex.starts_with("#") ? 1 : 0), nullptr, 16);
+                c.r = (v >> 16) & 255;
+                c.g = (v >> 8) & 255;
+                c.b = v & 255;
+                c.blending = e[2].asInt().unwrapOr(0) != 0;
+                c.opacity = e[3].asDouble().unwrapOr(1);
+                c.copyOf = static_cast<int>(e[4].asInt().unwrapOr(0));
+                c.playerColor = static_cast<int>(e[5].asInt().unwrapOr(0));
+                s.palette.push_back(c);
+            }
+        }
+        auto const& m = o["motifs"];
+        setFrom(m["top"], s.top);
+        setFrom(m["side"], s.side);
+        setFrom(m["bottom"], s.bottom);
+        setFrom(m["corner"], s.corner);
+        setFrom(m["on_blocks"], s.interior);
+        setFrom(m["background"], s.background);
+        s.usage = o["usage"];
+        s.animation = o["animation"];
+        return !s.name.empty();
+    }
+
+    matjson::Value styleSummary(Style const& s, std::function<std::string(int)> const& spriteName, int examples) {
+        auto o = matjson::Value::object();
+        o["name"] = s.name;
+        auto tags = matjson::Value::array();
+        for (auto const& t : s.tags) tags.push(t);
+        o["tags"] = tags;
+        if (!s.description.empty()) o["description"] = s.description;
+        o["source_level"] = s.sourceLevel;
+        if (!s.sourceFile.empty()) o["source_file"] = s.sourceFile;
+
+        // Palette: the channels the decoration actually uses, most used first.
+        std::map<int, int> used;
+        for (auto const* set : { &s.top, &s.side, &s.bottom, &s.corner, &s.interior, &s.background }) {
+            for (auto const& m : set->motifs) {
+                for (auto const& p : m.pieces) {
+                    if (p.color) used[p.color] += m.count;
+                    if (p.detail) used[p.detail] += m.count;
+                }
+            }
+        }
+        std::vector<std::pair<int, int>> order(used.begin(), used.end());
+        std::stable_sort(order.begin(), order.end(), [](auto const& a, auto const& b) { return a.second > b.second; });
+        auto pal = matjson::Value::array();
+        for (size_t i = 0; i < order.size() && i < 16; ++i) {
+            for (auto const& c : s.palette) {
+                if (c.channel != order[i].first) continue;
+                auto e = matjson::Value::object();
+                e["channel"] = c.channel;
+                e["color"] = hexColor(c.r, c.g, c.b);
+                if (c.blending) e["blending"] = true;
+                if (c.opacity < 0.999) e["opacity"] = c.opacity;
+                pal.push(e);
+                break;
+            }
+        }
+        o["palette"] = pal;
+
+        auto rates = matjson::Value::object();
+        auto rate = [](MotifSet const& m) { return std::round(m.rate() * 100) / 100; };
+        rates["top_edges"] = rate(s.top);
+        rates["side_edges"] = rate(s.side);
+        rates["bottom_edges"] = rate(s.bottom);
+        rates["outer_corners"] = rate(s.corner);
+        rates["on_blocks"] = rate(s.interior);
+        rates["background_patches"] = rate(s.background);
+        o["how_much_is_decorated"] = rates;
+
+        // Usage with sprite names
+        auto usage = matjson::Value::object();
+        for (char const* role : { "edges", "corners", "on_blocks", "background" }) {
+            auto const& u = s.usage[role];
+            auto r = matjson::Value::object();
+            auto ids = matjson::Value::array();
+            if (u["ids"].isArray()) {
+                for (auto const& e : u["ids"]) {
+                    int id = static_cast<int>(e[0].asInt().unwrapOr(0));
+                    auto item = matjson::Value::object();
+                    item["id"] = id;
+                    item["sprite"] = spriteName ? spriteName(id) : std::string();
+                    item["uses"] = e[1];
+                    ids.push(item);
+                }
+            }
+            r["pieces"] = ids;
+            r["layers"] = u["layers"];
+            usage[role] = r;
+        }
+        o["pieces_by_role"] = usage;
+        o["animation"] = s.animation;
+
+        auto ex = matjson::Value::object();
+        auto exampleOf = [&](MotifSet const& set) {
+            auto arr = matjson::Value::array();
+            for (size_t i = 0; i < set.motifs.size() && i < static_cast<size_t>(examples); ++i) {
+                auto m = matjson::Value::object();
+                m["seen"] = set.motifs[i].count;
+                auto pieces = matjson::Value::array();
+                for (auto const& p : set.motifs[i].pieces) {
+                    auto pj = matjson::Value::object();
+                    pj["id"] = p.id;
+                    pj["sprite"] = spriteName ? spriteName(p.id) : std::string();
+                    pj["u"] = p.u;
+                    pj["v"] = p.v;
+                    if (p.rot != 0) pj["rotation"] = p.rot;
+                    if (p.sx != 1 || p.sy != 1) {
+                        pj["scale_x"] = p.sx;
+                        pj["scale_y"] = p.sy;
+                    }
+                    if (p.color) pj["color"] = p.color;
+                    if (p.zLayer) pj["z_layer"] = zLayerName(p.zLayer);
+                    pieces.push(pj);
+                }
+                m["pieces"] = pieces;
+                arr.push(m);
+            }
+            return arr;
+        };
+        ex["note"] = "u runs along the edge, v points away from the block (0 = on the edge); rotation is relative to the edge (top edge = 0).";
+        ex["top_edges"] = exampleOf(s.top);
+        ex["side_edges"] = exampleOf(s.side);
+        ex["corners"] = exampleOf(s.corner);
+        o["example_motifs"] = ex;
+        return o;
+    }
+
+    // ------------------------------------------------------------------ decorating
+
+    namespace {
+        struct Picked {
+            Motif const* motif = nullptr;
+            int style = 0;
+            Motif const* operator->() const { return motif; }
+            Motif const& operator*() const { return *motif; }
+            explicit operator bool() const { return motif != nullptr; }
+        };
+
+        struct Pool {
+            struct Item {
+                Motif const* motif;
+                double weight;
+                int style;
+            };
+            std::vector<Item> items;
+            double rate = 0;
+            double total = 0;
+            Picked pick(std::mt19937& rng) const {
+                if (items.empty() || total <= 0) return {};
+                double r = std::uniform_real_distribution<double>(0, total)(rng);
+                for (auto const& it : items) {
+                    if ((r -= it.weight) <= 0) return { it.motif, it.style };
+                }
+                return { items.back().motif, items.back().style };
+            }
+        };
+
+        // Mix the same part of several styles, each style weighing the same.
+        Pool poolOf(std::vector<Style const*> const& styles, MotifSet Style::*part, bool byCount) {
+            Pool pool;
+            int contributing = 0;
+            for (int index = 0; index < static_cast<int>(styles.size()); ++index) {
+                auto const& set = styles[index]->*part;
+                if (set.motifs.empty()) continue;
+                ++contributing;
+                pool.rate += set.rate();
+                double sum = 0;
+                for (auto const& m : set.motifs) sum += byCount ? m.count : 1;
+                for (auto const& m : set.motifs) {
+                    double w = (byCount ? m.count : 1) / sum;
+                    pool.items.push_back({ &m, w, index });
+                    pool.total += w;
+                }
+            }
+            if (contributing) pool.rate /= contributing;
+            return pool;
+        }
+    }
+
+    ApplyResult applyStyles(std::vector<Style const*> const& styles, CellSet const& solids, ApplyOptions const& o) {
+        ApplyResult res;
+        std::mt19937 rng(o.seed);
+        std::uniform_real_distribution<double> unit(0, 1);
+        double const density = std::clamp(o.density, 0.0, 3.0);
+
+        auto stamp = [&](Picked const& picked, double ax, double ay, Frame const& f) {
+            for (auto const& p : picked.motif->pieces) {
+                if (res.specs.size() >= o.limit) {
+                    res.truncated = true;
+                    return;
+                }
+                PlaceSpec spec;
+                spec.id = p.id;
+                spec.x = ax + p.u * f.tx + p.v * f.nx;
+                spec.y = ay + p.u * f.ty + p.v * f.ny;
+                spec.rotation = norm360(f.base + p.rot);
+                spec.scaleX = p.sx;
+                spec.scaleY = p.sy;
+                spec.flipX = p.fx;
+                spec.flipY = p.fy;
+                spec.color = p.color;
+                spec.detailColor = p.detail;
+                spec.zLayer = p.zLayer;
+                spec.zOrder = p.zOrder;
+                spec.hasZOrder = p.hasZOrder;
+                if (p.color) res.channels.insert(p.color);
+                if (p.detail) res.channels.insert(p.detail);
+                res.specs.push_back(std::move(spec));
+                res.styleOf.push_back(picked.style);
+            }
+        };
+
+        // Cells in a stable order
+        std::vector<std::pair<int, int>> cells;
+        solids.forEach([&](int cx, int cy) { cells.push_back({ cx, cy }); });
+        std::sort(cells.begin(), cells.end());
+
+        if (o.edges) {
+            Pool pools[4] = { poolOf(styles, &Style::top, true), poolOf(styles, &Style::side, true),
+                              poolOf(styles, &Style::bottom, true), poolOf(styles, &Style::side, true) };
+            for (int s = 0; s < 4; ++s) {
+                auto const& f = kFrames[s];
+                int const nx = static_cast<int>(f.nx), ny = static_cast<int>(f.ny);
+                int const tx = static_cast<int>(f.tx), ty = static_cast<int>(f.ty);
+                auto exposed = [&](int cx, int cy) { return solids.has(cx, cy) && !solids.has(cx + nx, cy + ny); };
+                // Runs of exposed edges along the side; one motif per run, like a person decorating a ledge.
+                for (auto const& [cx, cy] : cells) {
+                    if (!exposed(cx, cy) || exposed(cx - tx, cy - ty)) continue;
+                    std::vector<std::pair<int, int>> run;
+                    for (int x = cx, y = cy; exposed(x, y); x += tx, y += ty) run.push_back({ x, y });
+                    if (unit(rng) >= std::min(1.0, pools[s].rate * density)) continue;
+                    auto m = pools[s].pick(rng);
+                    if (!m) continue;
+                    for (size_t i = 0; i < run.size(); i += static_cast<size_t>(m->span)) {
+                        auto [ex, ey] = run[i];
+                        stamp(m, centerOf(ex) + nx * kHalf, centerOf(ey) + ny * kHalf, f);
+                        res.edgesDecorated++;
+                    }
+                }
+            }
+        }
+
+        if (o.corners) {
+            Pool pool = poolOf(styles, &Style::corner, true);
+            for (auto const& [cx, cy] : cells) {
+                for (int c = 0; c < 4; ++c) {
+                    int ex = kCornerDir[c][0], ey = kCornerDir[c][1];
+                    if (solids.has(cx + ex, cy) || solids.has(cx, cy + ey) || solids.has(cx + ex, cy + ey)) continue;
+                    if (unit(rng) >= std::min(1.0, pool.rate * density)) continue;
+                    auto m = pool.pick(rng);
+                    if (!m) continue;
+                    stamp(m, centerOf(cx) + ex * kHalf, centerOf(cy) + ey * kHalf, kFrames[c]);
+                    res.cornersDecorated++;
+                }
+            }
+        }
+
+        if (o.interior) {
+            Pool pool = poolOf(styles, &Style::interior, true);
+            CellSet covered;
+            for (auto const& [cx, cy] : cells) {
+                if (covered.has(cx, cy)) continue;
+                if (unit(rng) >= std::min(1.0, pool.rate * density)) continue;
+                auto m = pool.pick(rng);
+                if (!m) continue;
+                stamp(m, centerOf(cx), centerOf(cy), kFrames[0]);
+                for (int i = 0; i < m->span; ++i) covered.add(cx + i, cy);
+                res.cellsDecorated++;
+            }
+        }
+
+        if (o.background && o.area.valid()) {
+            Pool pool = poolOf(styles, &Style::background, false);
+            int px0 = static_cast<int>(std::floor(o.area.minX / kPatch)), px1 = static_cast<int>(std::floor((o.area.maxX - 0.01) / kPatch));
+            int py0 = static_cast<int>(std::floor(o.area.minY / kPatch)), py1 = static_cast<int>(std::floor((o.area.maxY - 0.01) / kPatch));
+            if ((px1 - px0 + 1) * static_cast<long long>(py1 - py0 + 1) <= 20000) {
+                for (int py = py0; py <= py1; ++py) {
+                    for (int px = px0; px <= px1; ++px) {
+                        bool hasSolid = false;
+                        for (int i = 0; i < 3 && !hasSolid; ++i) {
+                            for (int j = 0; j < 3 && !hasSolid; ++j) hasSolid = solids.has(px * 3 + i, py * 3 + j);
+                        }
+                        if (hasSolid) continue;
+                        if (unit(rng) >= std::min(1.0, pool.rate * density)) continue;
+                        auto m = pool.pick(rng);
+                        if (!m) continue;
+                        stamp(m, px * kPatch + kPatch / 2, py * kPatch + kPatch / 2, kFrames[0]);
+                        res.patchesDecorated++;
+                    }
+                }
+            }
+        }
+        return res;
+    }
+}
