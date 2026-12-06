@@ -406,16 +406,19 @@ namespace dm {
 
         // What each object id is (block, hazard, decoration) and its size: the game's own table, copied once on the
         // main thread so learning can run on the server's thread.
-        std::shared_ptr<std::unordered_map<int, ObjInfo> const> objectInfo(std::string& error) {
+        // onMain: the caller is already on the main thread (a tool run there): build it right here, since waiting
+        // for the main thread from the main thread would only time out.
+        std::shared_ptr<std::unordered_map<int, ObjInfo> const> objectInfo(std::string& error, bool onMain = false) {
             static std::mutex mutex;
             static std::shared_ptr<std::unordered_map<int, ObjInfo> const> table;
             std::lock_guard lock(mutex);
             if (table) return table;
             auto built = std::make_shared<std::unordered_map<int, ObjInfo>>();
-            auto result = onMainThread([built] {
+            auto build = [built] {
                 for (auto const& e : catalog()) (*built)[e.id] = { kindEnum(e.kind), e.w > 0 ? e.w : 30.0, e.h > 0 ? e.h : 30.0, e.slope, e.defColor, e.defDetail };
                 return ok(matjson::Value());
-            });
+            };
+            auto result = onMain ? build() : onMainThread(build);
             if (result.isError) {
                 error = result.text;
                 return nullptr;
@@ -737,6 +740,9 @@ namespace dm {
     }
 
     ToolResult decorateWithStyleTool(matjson::Value const& args) {
+        auto const t0 = std::chrono::steady_clock::now();
+        auto msSince = [t0] { return static_cast<int>(std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count()); };
+        auto timings = matjson::Value::object();
         std::string error;
         auto editor = editorFor(true, error);
         if (!editor) return fail(error);
@@ -798,8 +804,57 @@ namespace dm {
         std::vector<Rect> rects;
         std::vector<ShapeAnchor> anchors;
         std::vector<GameObject*> structure;
-        splitSolids(objs, rects, anchors, &structure);
+        std::vector<Rect> strokes;
+        std::vector<PlaceSpec> spikes;
+        splitSolids(objs, rects, anchors, &structure, &strokes, &spikes);
         auto solids = CellSet::fromRects(rects);
+        // Cells walled in on all four sides by the structure (blocks, outline strokes, shapes) are part of it too: a
+        // body drawn as an outline is decorated as a solid body. Cells under a shape stay the shape's.
+        {
+            std::vector<Rect> walls = rects;
+            walls.insert(walls.end(), strokes.begin(), strokes.end());
+            std::vector<Rect> shapeBoxes;
+            for (auto const& a : anchors) {
+                bool const turned = std::fmod(std::fabs(a.rot), 180.0) > 45 && std::fmod(std::fabs(a.rot), 180.0) < 135;
+                double const hw = turned ? a.hh : a.hw, hh = turned ? a.hw : a.hh;
+                shapeBoxes.push_back({ a.x - hw, a.y - hh, a.x + hw, a.y + hh });
+            }
+            walls.insert(walls.end(), shapeBoxes.begin(), shapeBoxes.end());
+            if (!walls.empty()) {
+                Rect box = walls[0];
+                for (auto const& w : walls) {
+                    box.minX = std::min(box.minX, w.minX);
+                    box.minY = std::min(box.minY, w.minY);
+                    box.maxX = std::max(box.maxX, w.maxX);
+                    box.maxY = std::max(box.maxY, w.maxY);
+                }
+                int const c0 = static_cast<int>(std::floor(box.minX / 30)), c1 = static_cast<int>(std::floor((box.maxX - 0.01) / 30));
+                int const r0 = static_cast<int>(std::floor(box.minY / 30)), r1 = static_cast<int>(std::floor((box.maxY - 0.01) / 30));
+                if ((c1 - c0 + 1) * static_cast<long long>(r1 - r0 + 1) <= 40000) {
+                    for (int cy = r0; cy <= r1; ++cy) {
+                        for (int cx = c0; cx <= c1; ++cx) {
+                            if (solids.has(cx, cy)) continue;
+                            double const px = cx * 30 + 15, py = cy * 30 + 15;
+                            bool underShape = false;
+                            for (auto const& b : shapeBoxes) underShape = underShape || b.contains(px, py);
+                            if (underShape) continue;
+                            bool l = false, r = false, d = false, u = false;
+                            for (auto const& w : walls) {
+                                if (py >= w.minY && py <= w.maxY) {
+                                    if (w.minX < px) l = true;
+                                    if (w.maxX > px) r = true;
+                                }
+                                if (px >= w.minX && px <= w.maxX) {
+                                    if (w.minY < py) d = true;
+                                    if (w.maxY > py) u = true;
+                                }
+                            }
+                            if (l && r && d && u) solids.add(cx, cy);
+                        }
+                    }
+                }
+            }
+        }
         if (solids.size() == 0 && anchors.empty()) {
             return fail(fmt::format("There are no blocks in the {} to decorate. Select the blocks (or give an area with blocks in it).", target));
         }
@@ -889,11 +944,12 @@ namespace dm {
             }
         }
         o.mirror = boolArg(args, "mirror", true);
+        o.spikes = spikes;
         o.beams = part("beams", true);
         if (!boolArg(args, "inset", true)) o.insetScales.clear();
         {
             std::string infoError;
-            auto info = objectInfo(infoError);
+            auto info = objectInfo(infoError, true);
             o.spriteLength = [info](int id) {
                 if (info) {
                     if (auto it = info->find(id); it != info->end()) return it->second.w;
@@ -904,7 +960,9 @@ namespace dm {
         o.seed = static_cast<uint32_t>(intArg(args, "seed", static_cast<int>(std::random_device {}() & 0x7fffffff)));
         o.area = bg;
         o.limit = static_cast<size_t>(std::clamp(intArg(args, "limit", static_cast<int>(kDefaultLimit)), 1, static_cast<int>(kMaxLimit)));
+        timings["prepared"] = msSince();
         auto applied = applyStyles(styles, solids, anchors, o);
+        timings["styled"] = msSince();
 
         // Pieces the editor can't place here (never expected, but a style file could be edited by hand).
         std::map<int, bool> placeable;
@@ -961,6 +1019,7 @@ namespace dm {
             if (sharedGroup) groups.push_back(sharedGroup);
         }
         for (auto& s : specs) s.groups = groups;
+        timings["grouped"] = msSince();
 
         // ---- colours
         auto palette = strArg(args, "palette", "import");
@@ -1110,6 +1169,8 @@ namespace dm {
         if (applied.mirrored) extra["mirrored_about_x"] = applied.mirrorAxis;
         if (applied.ringsPlaced) extra["inset_rings"] = applied.ringsPlaced;
         if (applied.beamsPlaced) extra["beams"] = applied.beamsPlaced;
+        if (applied.spikesCopied) extra["spikes_decorated"] = applied.spikesCopied;
+        if (applied.features) extra["features_lit"] = applied.features;
         if (sharedGroup) extra["group"] = sharedGroup;
         if (o.layered && applied.glowsPlaced) {
             auto g = matjson::Value::object();
@@ -1122,7 +1183,7 @@ namespace dm {
         if (o.layered && boolArg(args, "visible_on_dark", true)) {
             auto manager = editor->m_levelSettings ? editor->m_levelSettings->m_effectManager : nullptr;
             std::string infoError;
-            auto info = objectInfo(infoError);
+            auto info = objectInfo(infoError, true);
             struct Rgb {
                 int r = 255, g = 255, b = 255;
                 bool blending = false;
@@ -1169,7 +1230,7 @@ namespace dm {
             // (40%), details (65%), glow (additive), beams (18%) and the inset rings' light edge (15%); the fill keeps
             // its dark colour. Pulsing the base channel recolours the whole piece.
             bool familyDone = false;
-            if (boolArg(args, "color_family", true) && accent && accentScore >= 100) {
+            if (boolArg(args, "color_family", true) && accent && accentScore >= 20) {
                 auto used = usedChannels(editor);
                 for (auto const& sp : specs) used.insert(sp.color);
                 auto freeChannel = [&]() {
@@ -1181,7 +1242,13 @@ namespace dm {
                     }
                     return 0;
                 };
-                Rgb const a = colorOf(accent);
+                // The accent at full brightness (the hue the style glows in), so the family reads on a dark scene.
+                Rgb a = colorOf(accent);
+                if (int const top = std::max({ a.r, a.g, a.b }); top > 0 && top < 255) {
+                    a.r = a.r * 255 / top;
+                    a.g = a.g * 255 / top;
+                    a.b = a.b * 255 / top;
+                }
                 cocos2d::ccColor3B const rgb { static_cast<GLubyte>(a.r), static_cast<GLubyte>(a.g), static_cast<GLubyte>(a.b) };
                 int const base = freeChannel();
                 auto copyOf = [&](int ch, bool blending, float opacity) {
@@ -1216,6 +1283,8 @@ namespace dm {
                         case 4: sp.color = ring; break;
                         case 5: sp.color = fillChannel; break;
                         case 6: sp.color = beam; break;
+                        case 7: sp.color = detail; break;
+                        case 8: sp.color = base; break;
                         default: break;
                         }
                     }
@@ -1272,6 +1341,8 @@ namespace dm {
                 }
             }
         }
+        timings["coloured"] = msSince();
+        extra["timings_ms"] = timings;
         auto result = placeBatch(editor, std::move(specs), "styled decoration", extra);
         return result;
     }

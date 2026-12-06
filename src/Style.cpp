@@ -1391,9 +1391,13 @@ namespace dm {
                     res.shapesWithoutFill.insert(a.shape);
                     continue;
                 }
-                MotifPiece const p = user != o.userFills.end()
-                    ? withStyle(user->second, fs >= 0 ? &styles[fs]->shapeFills.at(a.shape) : nullptr)
+                // The player's slope fill takes the blocks' fill colour (one solid mass), not the style's slope colour.
+                bool const userFill = user != o.userFills.end();
+                bool const blockColour = userFill && !user->second.color && blockFill && blockStyle >= 0;
+                MotifPiece const p = userFill
+                    ? withStyle(user->second, blockColour ? &*blockFill : fs >= 0 ? &styles[fs]->shapeFills.at(a.shape) : nullptr)
                     : styles[fs]->shapeFills.at(a.shape);
+                if (blockColour) fs = blockStyle;
                 if (fs < 0) fs = 0;
                 double x, y;
                 toWorld(a, p.u, p.v, x, y);
@@ -1402,6 +1406,16 @@ namespace dm {
                 throughFlips(a, rot, fx, fy);
                 put(p, x, y, a.rot + rot, fx, fy, fs);
                 res.shapesFilled++;
+                // A shape walled in by blocks on all four sides is a feature (an eye): it's filled in the bright colour.
+                if (glowLayer) {
+                    bool const turned = std::fmod(std::fabs(a.rot), 180.0) > 45 && std::fmod(std::fabs(a.rot), 180.0) < 135;
+                    double const hw = turned ? a.hh : a.hw, hh = turned ? a.hw : a.hh;
+                    if (solids.has(cellOf(a.x - hw - kHalf), cellOf(a.y)) && solids.has(cellOf(a.x + hw + kHalf), cellOf(a.y)) &&
+                        solids.has(cellOf(a.x), cellOf(a.y - hh - kHalf)) && solids.has(cellOf(a.x), cellOf(a.y + hh + kHalf))) {
+                        res.roleOf.back() = 8;
+                        res.features++;
+                    }
+                }
             }
         }
 
@@ -1542,6 +1556,21 @@ namespace dm {
                 }
             }
         }
+        // The structure's own spikes: a no-touch deco copy of each (the original gets hidden), so they take the colours
+        // and the spike glow like the rest.
+        if (glowLayer) {
+            for (auto const& sp : o.spikes) {
+                if (res.specs.size() >= o.limit) break;
+                PlaceSpec c = sp;
+                c.noTouch = true;
+                c.color = c.detailColor = 0;
+                res.specs.push_back(c);
+                res.styleOf.push_back(0);
+                res.roleOf.push_back(7);
+                res.spikesCopied++;
+            }
+        }
+
         // Glow layer: one glow per kind of part, a different one for each where the styles have several, taken from
         // the glow the creators put on that part (the most used one), or the player's glows.json, where a part can
         // have a stack (a bright core and a wide halo on the same spot, a doubled spike glow...).
@@ -1685,7 +1714,7 @@ namespace dm {
                 if (auto g = o.userGlows.find("spike"); g != o.userGlows.end()) {
                     size_t const n = res.specs.size();
                     for (size_t i = 0; i < n; ++i) {
-                        if (res.roleOf[i] != 1 || !o.isSpike(res.specs[i].id)) continue;
+                        if ((res.roleOf[i] != 1 && res.roleOf[i] != 7) || !o.isSpike(res.specs[i].id)) continue;
                         auto const sp = res.specs[i];
                         double const r = sp.rotation * 3.14159265358979 / 180.0;
                         for (auto const& p : g->second) {
@@ -1769,6 +1798,14 @@ namespace dm {
                 }
                 else if (role == 3) {
                     spec.zLayer = t2;
+                }
+                else if (role == 7) {
+                    spec.zLayer = t1;
+                }
+                else if (role == 8) {
+                    spec.zLayer = b1;
+                    spec.zOrder = 20; // above the body's fill and rings
+                    spec.hasZOrder = true;
                 }
                 else if (role == 4 || role == 5) {
                     spec.zLayer = b1;

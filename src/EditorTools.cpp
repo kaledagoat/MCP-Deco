@@ -298,11 +298,34 @@ namespace dm {
         }
 
         void splitSolids(std::vector<GameObject*> const& objs, std::vector<Rect>& gridRects, std::vector<ShapeAnchor>& anchors,
-            std::vector<GameObject*>* structure) {
+            std::vector<GameObject*>* structure, std::vector<Rect>* strokes, std::vector<PlaceSpec>* spikes) {
             auto editor = LevelEditorLayer::get();
             auto const& byId = catalogById();
             for (auto obj : objs) {
                 auto const kind = kindOf(obj);
+                // Spikes (hazards, or deco spikes the player put on the structure): decorated as spikes, then hidden.
+                if (spikes && (kind == "hazard" || kind == "deco")) {
+                    auto it = byId.find(obj->m_objectID);
+                    std::string f = it == byId.end() ? std::string() : it->second->frame;
+                    for (auto& c : f) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+                    if (f.find("spike") != std::string::npos || f.find("thorn") != std::string::npos) {
+                        auto kvs = editor ? parseObjectString(obj->getSaveString(editor)) : std::map<int, std::string> {};
+                        auto num = [&](int key, double def) { auto v = kvs.find(key); return v == kvs.end() || v->second.empty() ? def : std::atof(v->second.c_str()); };
+                        PlaceSpec sp;
+                        sp.id = obj->m_objectID;
+                        sp.x = obj->getPositionX();
+                        sp.y = obj->getPositionY();
+                        sp.rotation = num(6, 0);
+                        double const legacy = num(32, 1);
+                        sp.scaleX = num(128, legacy);
+                        sp.scaleY = num(129, legacy);
+                        sp.flipX = num(4, 0) > 0.5;
+                        sp.flipY = num(5, 0) > 0.5;
+                        spikes->push_back(sp);
+                        if (structure) structure->push_back(obj);
+                        continue;
+                    }
+                }
                 if (kind == "deco") {
                     // A block-like deco piece filling a whole grid cell (e.g. square_05) is part of the structure.
                     auto it = byId.find(obj->m_objectID);
@@ -332,7 +355,12 @@ namespace dm {
                 double const w = (it == byId.end() ? 30.0 : it->second->w) * std::fabs(sx);
                 double const h = (it == byId.end() ? 30.0 : it->second->h) * std::fabs(sy);
                 bool const slope = obj->getType() == GameObjectType::Slope;
-                if (isStroke(slope, w, h)) continue;
+                if (isStroke(slope, w, h)) {
+                    // An outline stroke: not a block itself, but it walls in the cells it outlines.
+                    if (strokes) strokes->push_back(toRect(obj->getObjectRect()));
+                    if (strokes && structure) structure->push_back(obj);
+                    continue;
+                }
                 if (structure) structure->push_back(obj);
                 if (isGridBlock(slope, w, h)) {
                     gridRects.push_back(toRect(obj->getObjectRect()));

@@ -144,6 +144,8 @@ namespace dm {
         int beamId = 1754;
         double beamStep = 6;
         std::function<double(int id)> spriteLength; // a piece's unscaled width (for sizing beams)
+        // The structure's own spikes: each gets a no-touch deco copy (the original is hidden) with the spike glow.
+        std::vector<PlaceSpec> spikes;
         uint32_t seed = 1;
         Rect area;              // where background patches may go
         size_t limit = 3000;
@@ -158,9 +160,10 @@ namespace dm {
         std::set<int> channels; // colour channels the placed pieces use (to import the palette)
         std::vector<int> styleOf; // for each spec, which of the given styles it came from
         std::vector<uint8_t> roleOf; // for each spec: 0 fill, 1 detail (edges, corners, slopes, on blocks), 2 background, 3 glow,
-                                 // 4 inset ring (light), 5 inset ring (dark), 6 beam
+                                 // 4 inset ring (light), 5 inset ring (dark), 6 beam, 7 the structure's spike (deco copy),
+                                 // 8 a feature's fill (a shape inside the body: eyes)
         int droppedOutside = 0;      // details left out because they sat outside the structure
-        int glowsPlaced = 0, ringsPlaced = 0, beamsPlaced = 0;
+        int glowsPlaced = 0, ringsPlaced = 0, beamsPlaced = 0, spikesCopied = 0, features = 0;
         bool mirrored = false;
         double mirrorAxis = 0;
         std::map<std::string, int> glowOf; // which glow piece each part got
