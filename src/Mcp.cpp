@@ -300,6 +300,7 @@ namespace dm {
               "palette": {"type": "string", "enum": ["import", "keep", "none"], "description": "import (default): bring the styles' colours in; keep: use the styles' channel numbers as they are; none: objects' default colours."},
               "groups": {"type": "array", "items": {"type": "integer"}, "description": "Group IDs to put every new piece in (to animate them later)."},
               "pulses": {"type": "boolean", "description": "Layered: pulse triggers on the colour family (default true): the base channel on the beat, the eyes' hot core flickering, with the styles' creators' timings."},
+              "reference": {"type": "string", "description": "A reference learned with learn_reference: its glow per part, colours, pulses and mirror become the defaults (a brief still wins)."},
               "pulses_only": {"type": "boolean", "description": "decorate_with_style: place only brief.pulses (targets as channel numbers) for deco that's already there; nothing else changes."},
               "brief": {"type": "object", "description": "The edited editable_brief from plan_deco: colors {base, hot (hex), outlines, details, glow, beams, ring_light (opacity 0-1)}, glows (glows.json format, per part), pulses (list of {name, target: base|hot|channel, color, fade_in, hold, fade_out, from_x, to_x, every} or {x: [...]}, or false for none)."}
             }}
@@ -338,9 +339,19 @@ namespace dm {
               "palette": {"type": "string", "enum": ["import", "keep", "none"], "description": "import (default): bring the styles' colours in; keep: use the styles' channel numbers as they are; none: objects' default colours."},
               "groups": {"type": "array", "items": {"type": "integer"}, "description": "Group IDs to put every new piece in (to animate them later)."},
               "pulses": {"type": "boolean", "description": "Layered: pulse triggers on the colour family (default true): the base channel on the beat, the eyes' hot core flickering, with the styles' creators' timings."},
+              "reference": {"type": "string", "description": "A reference learned with learn_reference: its glow per part, colours, pulses and mirror become the defaults (a brief still wins)."},
               "pulses_only": {"type": "boolean", "description": "decorate_with_style: place only brief.pulses (targets as channel numbers) for deco that's already there; nothing else changes."},
               "brief": {"type": "object", "description": "The edited editable_brief from plan_deco: colors {base, hot (hex), outlines, details, glow, beams, ring_light (opacity 0-1)}, glows (glows.json format, per part), pulses (list of {name, target: base|hot|channel, color, fade_in, hold, fade_out, from_x, to_x, every} or {x: [...]}, or false for none)."}
             }}
+          },
+          {
+            "name": "learn_reference",
+            "title": "Learn from a decorated piece",
+            "description": "Select a decorated piece the player likes (its blocks and all its deco) and name it: learns which glow sits on which part (spikes, eyes, top/side/bottom edges, corners) with stack sizes and offsets, the colour family (base, hot core, fill, opacities), the pulse triggers aimed at it (timings, colours, spacing) and whether it is mirrored, and saves it as a reference profile (styles/references). Then decorate_with_style / plan_deco with reference = the name.",
+            "inputSchema": {"type": "object", "properties": {
+              "name": {"type": "string", "description": "Name for the reference, e.g. \"green creature\"."},
+              "use_as_default": {"type": "boolean", "description": "Also write its glows into styles/glows.json, the default for every decorate (a backup is kept as glows.backup.json). Default false."}
+            }, "required": ["name"]}
           },
           {
             "name": "open_styles_folder",

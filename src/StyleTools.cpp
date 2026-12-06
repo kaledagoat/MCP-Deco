@@ -740,6 +740,59 @@ namespace dm {
     }
 
     namespace {
+        // Cells walled in on all four sides by the structure (blocks, outline strokes, shapes) count as solid: a body
+        // drawn as an outline is decorated (and read as a reference) as one solid body. Cells under a shape stay its.
+        void encloseCells(CellSet& solids, std::vector<Rect> const& rects, std::vector<Rect> const& strokes, std::vector<ShapeAnchor> const& anchors) {
+    {
+        std::vector<Rect> walls = rects;
+        walls.insert(walls.end(), strokes.begin(), strokes.end());
+        std::vector<Rect> shapeBoxes;
+        for (auto const& a : anchors) {
+            bool const turned = std::fmod(std::fabs(a.rot), 180.0) > 45 && std::fmod(std::fabs(a.rot), 180.0) < 135;
+            double const hw = turned ? a.hh : a.hw, hh = turned ? a.hw : a.hh;
+            shapeBoxes.push_back({ a.x - hw, a.y - hh, a.x + hw, a.y + hh });
+        }
+        walls.insert(walls.end(), shapeBoxes.begin(), shapeBoxes.end());
+        if (!walls.empty()) {
+            Rect box = walls[0];
+            for (auto const& w : walls) {
+                box.minX = std::min(box.minX, w.minX);
+                box.minY = std::min(box.minY, w.minY);
+                box.maxX = std::max(box.maxX, w.maxX);
+                box.maxY = std::max(box.maxY, w.maxY);
+            }
+            int const c0 = static_cast<int>(std::floor(box.minX / 30)), c1 = static_cast<int>(std::floor((box.maxX - 0.01) / 30));
+            int const r0 = static_cast<int>(std::floor(box.minY / 30)), r1 = static_cast<int>(std::floor((box.maxY - 0.01) / 30));
+            if ((c1 - c0 + 1) * static_cast<long long>(r1 - r0 + 1) <= 40000) {
+                for (int cy = r0; cy <= r1; ++cy) {
+                    for (int cx = c0; cx <= c1; ++cx) {
+                        if (solids.has(cx, cy)) continue;
+                        double const px = cx * 30 + 15, py = cy * 30 + 15;
+                        bool underShape = false;
+                        for (auto const& b : shapeBoxes) underShape = underShape || b.contains(px, py);
+                        if (underShape) continue;
+                        bool l = false, r = false, d = false, u = false;
+                        for (auto const& w : walls) {
+                            if (py >= w.minY && py <= w.maxY) {
+                                if (w.minX < px) l = true;
+                                if (w.maxX > px) r = true;
+                            }
+                            if (px >= w.minX && px <= w.maxX) {
+                                if (w.minY < py) d = true;
+                                if (w.maxY > py) u = true;
+                            }
+                        }
+                        if (l && r && d && u) solids.add(cx, cy);
+                    }
+                }
+            }
+        }
+    }
+
+        }
+    }
+
+    namespace {
         struct PlannedColor {
             int r = 255, g = 255, b = 255;
             bool blending = false;
@@ -755,13 +808,35 @@ namespace dm {
         }
         ToolResult decorateImpl(matjson::Value const& args, bool plan);
     }
+    std::optional<matjson::Value> loadReference(std::string const& name);
 
     ToolResult decorateWithStyleTool(matjson::Value const& args) { return decorateImpl(args, false); }
     ToolResult planDecoTool(matjson::Value const& args) { return decorateImpl(args, true); }
 
     namespace {
     ToolResult decorateImpl(matjson::Value const& args, bool plan) {
-        auto const brief = args["brief"].isObject() ? args["brief"] : matjson::Value::object();
+        matjson::Value brief = args["brief"].isObject() ? args["brief"] : matjson::Value::object();
+        // A learned reference (learn_reference): its glows, colours, pulses and mirror are the defaults under the brief.
+        std::optional<matjson::Value> reference;
+        if (auto refName = strArg(args, "reference", ""); !refName.empty()) {
+            reference = loadReference(refName);
+            if (!reference) return fail(fmt::format("No reference called \"{}\" (learn one with learn_reference).", refName));
+            auto bc = brief["colors"].isObject() ? brief["colors"] : matjson::Value::object();
+            if ((*reference)["colors"].isObject()) {
+                for (auto const& field : (*reference)["colors"]) {
+                    if (auto key = field.getKey(); key && !bc.contains(*key)) bc[*key] = field;
+                }
+            }
+            brief["colors"] = bc;
+            if (!brief.contains("pulses") && (*reference)["pulses"].isArray() && (*reference)["pulses"].size()) brief["pulses"] = (*reference)["pulses"];
+            auto bg = brief["glows"].isObject() ? brief["glows"] : matjson::Value::object();
+            if ((*reference)["glows"].isObject()) {
+                for (auto const& field : (*reference)["glows"]) {
+                    if (auto key = field.getKey(); key && !bg.contains(*key)) bg[*key] = field;
+                }
+            }
+            brief["glows"] = bg;
+        }
         // pulses_only: add just the brief's pulse triggers (targets as channel numbers) to deco that's already there.
         bool const pulsesOnly = !plan && boolArg(args, "pulses_only", false);
         bool const dry = plan || pulsesOnly;
@@ -848,53 +923,7 @@ namespace dm {
         std::vector<PlaceSpec> spikes;
         splitSolids(objs, rects, anchors, &structure, &strokes, &spikes);
         auto solids = CellSet::fromRects(rects);
-        // Cells walled in on all four sides by the structure (blocks, outline strokes, shapes) are part of it too: a
-        // body drawn as an outline is decorated as a solid body. Cells under a shape stay the shape's.
-        {
-            std::vector<Rect> walls = rects;
-            walls.insert(walls.end(), strokes.begin(), strokes.end());
-            std::vector<Rect> shapeBoxes;
-            for (auto const& a : anchors) {
-                bool const turned = std::fmod(std::fabs(a.rot), 180.0) > 45 && std::fmod(std::fabs(a.rot), 180.0) < 135;
-                double const hw = turned ? a.hh : a.hw, hh = turned ? a.hw : a.hh;
-                shapeBoxes.push_back({ a.x - hw, a.y - hh, a.x + hw, a.y + hh });
-            }
-            walls.insert(walls.end(), shapeBoxes.begin(), shapeBoxes.end());
-            if (!walls.empty()) {
-                Rect box = walls[0];
-                for (auto const& w : walls) {
-                    box.minX = std::min(box.minX, w.minX);
-                    box.minY = std::min(box.minY, w.minY);
-                    box.maxX = std::max(box.maxX, w.maxX);
-                    box.maxY = std::max(box.maxY, w.maxY);
-                }
-                int const c0 = static_cast<int>(std::floor(box.minX / 30)), c1 = static_cast<int>(std::floor((box.maxX - 0.01) / 30));
-                int const r0 = static_cast<int>(std::floor(box.minY / 30)), r1 = static_cast<int>(std::floor((box.maxY - 0.01) / 30));
-                if ((c1 - c0 + 1) * static_cast<long long>(r1 - r0 + 1) <= 40000) {
-                    for (int cy = r0; cy <= r1; ++cy) {
-                        for (int cx = c0; cx <= c1; ++cx) {
-                            if (solids.has(cx, cy)) continue;
-                            double const px = cx * 30 + 15, py = cy * 30 + 15;
-                            bool underShape = false;
-                            for (auto const& b : shapeBoxes) underShape = underShape || b.contains(px, py);
-                            if (underShape) continue;
-                            bool l = false, r = false, d = false, u = false;
-                            for (auto const& w : walls) {
-                                if (py >= w.minY && py <= w.maxY) {
-                                    if (w.minX < px) l = true;
-                                    if (w.maxX > px) r = true;
-                                }
-                                if (px >= w.minX && px <= w.maxX) {
-                                    if (w.minY < py) d = true;
-                                    if (w.maxY > py) u = true;
-                                }
-                            }
-                            if (l && r && d && u) solids.add(cx, cy);
-                        }
-                    }
-                }
-            }
-        }
+        encloseCells(solids, rects, strokes, anchors);
         if (solids.size() == 0 && anchors.empty()) {
             return fail(fmt::format("There are no blocks in the {} to decorate. Select the blocks (or give an area with blocks in it).", target));
         }
@@ -1003,7 +1032,7 @@ namespace dm {
                 o.userGlows[*key] = stack;
             }
         }
-        o.mirror = boolArg(args, "mirror", true);
+        o.mirror = boolArg(args, "mirror", reference ? (*reference)["mirror"].asBool().unwrapOr(true) : true);
         o.spikes = spikes;
         o.beams = part("beams", true);
         if (!boolArg(args, "inset", true)) o.insetDepths.clear();
@@ -1608,4 +1637,494 @@ namespace dm {
         return result;
     }
     } // namespace
+
+    // ====================================================================== learn_reference
+    namespace {
+        fs::path referencesDir() {
+            auto d = stylesDir() / "references";
+            std::error_code ec;
+            fs::create_directories(d, ec);
+            return d;
+        }
+
+        double wrap360(double a) {
+            a = std::fmod(a, 360.0);
+            if (a < 0) a += 360.0;
+            if (a >= 359.5) a = 0;
+            return a;
+        }
+
+        struct ResolvedColor {
+            int r = 255, g = 255, b = 255;
+            bool blending = false;
+            float opacity = 1;
+            int copyOf = 0;
+        };
+
+        // A channel's colour in this level, following copies (to the colour it really shows).
+        ResolvedColor resolveColor(LevelEditorLayer* editor, int ch) {
+            ResolvedColor out;
+            auto manager = editor->m_levelSettings ? editor->m_levelSettings->m_effectManager : nullptr;
+            if (!manager) return out;
+            auto a = manager->getColorAction(ch);
+            if (!a) return out;
+            out = { a->m_fromColor.r, a->m_fromColor.g, a->m_fromColor.b, a->m_blending, a->m_fromOpacity, a->m_copyID };
+            int hops = 0;
+            int at = a->m_copyID;
+            while (at > 0 && hops++ < 6) {
+                auto c = manager->getColorAction(at);
+                if (!c) break;
+                out.r = c->m_fromColor.r;
+                out.g = c->m_fromColor.g;
+                out.b = c->m_fromColor.b;
+                at = c->m_copyID;
+            }
+            return out;
+        }
+
+        // One glow seen on one part: a signature (piece, turn, size, flips, hot) and its offsets on each anchor.
+        struct Seen {
+            MotifPiece piece;
+            std::set<std::string> anchors;
+            int most = 1; // most copies on one anchor (doubled glows)
+            double su = 0, sv = 0;
+            int n = 0;
+        };
+        struct PartSeen {
+            std::map<std::string, Seen> sigs;
+            std::set<std::string> anchors; // anchors that had any glow
+        };
+    }
+
+    ToolResult learnReferenceTool(matjson::Value const& args) {
+        std::string error;
+        auto editor = editorFor(true, error);
+        if (!editor) return fail(error);
+        auto name = strArg(args, "name", "");
+        if (name.empty()) return fail("Give the reference a name (e.g. \"green creature\").");
+        auto objs = selectedObjects(editor);
+        if (objs.size() < 3) return fail("Select the decorated piece to learn from (its blocks and all its deco).");
+
+        // ---- the structure inside the piece
+        std::vector<Rect> rects, strokes;
+        std::vector<ShapeAnchor> anchors;
+        std::vector<GameObject*> structure;
+        std::vector<PlaceSpec> spikes;
+        splitSolids(objs, rects, anchors, &structure, &strokes, &spikes);
+        auto solids = CellSet::fromRects(rects);
+        encloseCells(solids, rects, strokes, anchors);
+        std::set<GameObject*> inStructure(structure.begin(), structure.end());
+        std::vector<std::pair<int, int>> cells;
+        solids.forEach([&](int cx, int cy) { cells.push_back({ cx, cy }); });
+        double midX = 0;
+        for (auto const& [cx, cy] : cells) midX += cx * 30 + 15;
+        if (!cells.empty()) midX /= cells.size();
+        auto isFeature = [&](ShapeAnchor const& a) {
+            bool const turned = std::fmod(std::fabs(a.rot), 180.0) > 45 && std::fmod(std::fabs(a.rot), 180.0) < 135;
+            double const hw = turned ? a.hh : a.hw, hh = turned ? a.hw : a.hh;
+            auto cell = [](double v) { return static_cast<int>(std::floor(v / 30)); };
+            return solids.has(cell(a.x - hw - 15), cell(a.y)) && solids.has(cell(a.x + hw + 15), cell(a.y)) &&
+                solids.has(cell(a.x), cell(a.y - hh - 15)) && solids.has(cell(a.x), cell(a.y + hh + 15));
+        };
+        std::vector<ShapeAnchor> features;
+        for (auto const& a : anchors) {
+            if (isFeature(a)) features.push_back(a);
+        }
+
+        // ---- every deco piece, read from its save string
+        struct Piece {
+            GameObject* obj;
+            int id;
+            double x, y, rot, sx, sy;
+            bool fx, fy;
+            int color, detail, z;
+            std::vector<int> groups;
+        };
+        std::vector<Piece> pieces;
+        std::set<int> pieceGroups;
+        for (auto obj : objs) {
+            if (inStructure.contains(obj)) continue;
+            auto kv = parseObjectString(obj->getSaveString(editor));
+            auto num = [&](int key, double def) { auto v = kv.find(key); return v == kv.end() || v->second.empty() ? def : std::atof(v->second.c_str()); };
+            Piece p { obj, obj->m_objectID, obj->getPositionX(), obj->getPositionY(), num(6, 0), 1, 1, num(4, 0) > 0.5, num(5, 0) > 0.5,
+                static_cast<int>(num(21, 0)), static_cast<int>(num(22, 0)), static_cast<int>(num(24, 0)), {} };
+            double const legacy = num(32, 1);
+            p.sx = num(128, legacy);
+            p.sy = num(129, legacy);
+            if (auto g = kv.find(57); g != kv.end()) {
+                std::stringstream ss(g->second);
+                std::string part;
+                while (std::getline(ss, part, '.')) {
+                    if (!part.empty()) {
+                        p.groups.push_back(std::atoi(part.c_str()));
+                        pieceGroups.insert(p.groups.back());
+                    }
+                }
+            }
+            pieces.push_back(std::move(p));
+        }
+        if (pieces.empty()) return fail("The selection has no decoration pieces (only blocks). Select the decorated piece with its deco.");
+
+        std::string infoError;
+        auto info = objectInfo(infoError, true);
+        auto kindOfPiece = [](int id) {
+            auto f = spriteOf(id);
+            for (auto& c : f) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+            if (f.find("gradient") != std::string::npos || f.find("glow") != std::string::npos || f.find("shine") != std::string::npos ||
+                f.find("spiral") != std::string::npos || f.find("emptyframe") != std::string::npos || f.find("small_ball") != std::string::npos) return 2;
+            if (f.find("outline") != std::string::npos || f.find("line") != std::string::npos) return 1;
+            return 0;
+        };
+        auto channelOf = [&](Piece const& p) {
+            if (p.color) return p.color;
+            if (info) {
+                if (auto it = info->find(p.id); it != info->end() && it->second.defColor > 0) return it->second.defColor;
+            }
+            return 1004;
+        };
+        auto luma = [](ResolvedColor const& c) { return 0.299 * c.r + 0.587 * c.g + 0.114 * c.b; };
+
+        // ---- colour family: the channel the piece's channels copy most is its base
+        std::map<int, int> copyTargets, glowChannels, outlineChannels, detailChannels, fillChannels;
+        for (auto const& p : pieces) {
+            int const ch = channelOf(p);
+            auto c = resolveColor(editor, ch);
+            if (c.copyOf) copyTargets[c.copyOf]++;
+            int const k = kindOfPiece(p.id);
+            bool const big = std::fabs(p.sx) >= 0.9 && std::fabs(p.sy) >= 0.9 && info && info->contains(p.id) &&
+                info->at(p.id).w >= 28 && info->at(p.id).h >= 28 && k == 0;
+            (k == 2 ? glowChannels : k == 1 ? outlineChannels : big ? fillChannels : detailChannels)[ch]++;
+        }
+        auto top = [](std::map<int, int> const& m) {
+            int best = 0, n = 0;
+            for (auto const& [ch, c] : m) {
+                if (c > n) {
+                    n = c;
+                    best = ch;
+                }
+            }
+            return best;
+        };
+        int base = top(copyTargets);
+        int const glowCh = top(glowChannels);
+        if (!base) base = glowCh;
+        auto const baseC = resolveColor(editor, base);
+        // Hot glow: a light, washed-out colour (yellow to white) unlike the base hue.
+        auto isHot = [&](int ch) {
+            auto c = resolveColor(editor, ch);
+            int const lo = std::min({ c.r, c.g, c.b });
+            return lo >= 110 && luma(c) > luma(baseC) + 40;
+        };
+
+        // ---- exposed edges and outer corners of the body
+        struct Edge {
+            int s;
+            double x, y;
+        };
+        std::vector<Edge> edges;
+        constexpr int dirs[4][2] = { { 0, 1 }, { 1, 0 }, { 0, -1 }, { -1, 0 } }; // top, right, bottom, left (normals)
+        constexpr double tangent[4][2] = { { 1, 0 }, { 0, -1 }, { -1, 0 }, { 0, 1 } };
+        constexpr double baseRot[4] = { 0, 90, 180, 270 };
+        for (auto const& [cx, cy] : cells) {
+            for (int s = 0; s < 4; ++s) {
+                if (solids.has(cx + dirs[s][0], cy + dirs[s][1])) continue;
+                edges.push_back({ s, cx * 30 + 15 + dirs[s][0] * 15.0, cy * 30 + 15 + dirs[s][1] * 15.0 });
+            }
+        }
+
+        // ---- which part each glow sits on, in that part's own frame
+        std::map<std::string, PartSeen> parts;
+        int unplaced = 0, glowCount = 0;
+        auto note = [&](std::string const& part, std::string const& anchor, MotifPiece q, double u, double v) {
+            char buf[160];
+            std::snprintf(buf, sizeof buf, "%d|%.0f|%.2f|%.2f|%d%d|%d", q.id, wrap360(std::round(q.rot / 15) * 15), std::round(q.sx * 20) / 20,
+                std::round(q.sy * 20) / 20, q.fx ? 1 : 0, q.fy ? 1 : 0, q.hot ? 1 : 0);
+            auto& ps = parts[part];
+            ps.anchors.insert(anchor);
+            auto& seen = ps.sigs[buf];
+            if (!seen.piece.id) seen.piece = q;
+            if (seen.anchors.contains(anchor)) seen.most = std::max(seen.most, 2);
+            seen.anchors.insert(anchor);
+            seen.su += u;
+            seen.sv += v;
+            seen.n++;
+        };
+        for (auto const& p : pieces) {
+            if (kindOfPiece(p.id) != 2) continue;
+            ++glowCount;
+            MotifPiece q;
+            q.id = p.id;
+            q.hot = isHot(channelOf(p));
+            // 1) on a spike: in the spike's frame, relative to its size and turn
+            int bestSpike = -1;
+            double bestD = 1e9;
+            for (size_t i = 0; i < spikes.size(); ++i) {
+                double const d = std::hypot(p.x - spikes[i].x, p.y - spikes[i].y);
+                if (d < 22 * std::max(std::fabs(spikes[i].scaleX), 0.5) && d < bestD) {
+                    bestD = d;
+                    bestSpike = static_cast<int>(i);
+                }
+            }
+            if (bestSpike >= 0) {
+                auto const& sp = spikes[bestSpike];
+                double const r = sp.rotation * 3.14159265358979 / 180.0, dx = p.x - sp.x, dy = p.y - sp.y;
+                double const k = std::max(0.05, std::fabs(sp.scaleX));
+                double u = (dx * std::cos(r) - dy * std::sin(r)) / k, v = (dx * std::sin(r) + dy * std::cos(r)) / k;
+                if (sp.flipX) u = -u;
+                if (sp.flipY) v = -v;
+                q.rot = wrap360(p.rot - sp.rotation);
+                q.sx = p.sx / k;
+                q.sy = p.sy / k;
+                q.fx = p.fx != sp.flipX;
+                q.fy = p.fy != sp.flipY;
+                note("spike", fmt::format("s{}", bestSpike), q, u, v);
+                continue;
+            }
+            // 2) on a feature (eye): screen offsets, u towards the body's middle, v up
+            bool onFeature = false;
+            for (size_t i = 0; i < features.size() && !onFeature; ++i) {
+                auto const& a = features[i];
+                if (std::fabs(p.x - a.x) <= std::max(a.hw, a.hh) + 8 && std::fabs(p.y - a.y) <= std::max(a.hw, a.hh) + 8) {
+                    double const toMid = a.x < midX - 0.5 ? 1 : a.x > midX + 0.5 ? -1 : 0;
+                    q.rot = wrap360(p.rot);
+                    q.sx = p.sx;
+                    q.sy = p.sy;
+                    q.fx = p.fx;
+                    q.fy = p.fy;
+                    note("feature", fmt::format("f{}", i), q, (p.x - a.x) * (toMid == 0 ? 1 : toMid), p.y - a.y);
+                    onFeature = true;
+                }
+            }
+            if (onFeature) continue;
+            // 3) on an edge of the body: in the edge's frame (u along it, v outward)
+            int bestEdge = -1;
+            double bestScore = 1e9;
+            for (size_t i = 0; i < edges.size(); ++i) {
+                auto const& e = edges[i];
+                double const dx = p.x - e.x, dy = p.y - e.y;
+                double const along = dx * tangent[e.s][0] + dy * tangent[e.s][1], out = dx * dirs[e.s][0] + dy * dirs[e.s][1];
+                if (std::fabs(along) > 16 || out < -24 || out > 45) continue;
+                double const score = std::fabs(along) + std::fabs(out);
+                if (score < bestScore) {
+                    bestScore = score;
+                    bestEdge = static_cast<int>(i);
+                }
+            }
+            if (bestEdge >= 0) {
+                auto const& e = edges[bestEdge];
+                double const dx = p.x - e.x, dy = p.y - e.y;
+                double const out = dx * dirs[e.s][0] + dy * dirs[e.s][1];
+                double const w = info && info->contains(p.id) ? info->at(p.id).w : 30.0;
+                q.rot = wrap360(p.rot - baseRot[e.s]);
+                q.sx = p.sx;
+                q.sy = p.sy;
+                q.fx = p.fx;
+                q.fy = p.fy;
+                q.band = std::fabs(p.sx) * w > 45; // longer than one block and a half: a band along the edge
+                if (q.band) q.sx = 1;
+                char const* part = e.s == 0 ? "top" : e.s == 2 ? "bottom" : "side";
+                note(part, q.band ? fmt::format("run{}", e.s) : fmt::format("e{}", bestEdge), q, 0, out);
+                continue;
+            }
+            ++unplaced;
+        }
+
+        // ---- the stack each part gets: glows seen on at least 40% of that part's decorated anchors
+        auto glows = matjson::Value::object();
+        auto partsInfo = matjson::Value::object();
+        for (auto const& [part, ps] : parts) {
+            auto stack = matjson::Value::array();
+            size_t const need = std::max<size_t>(1, static_cast<size_t>(std::ceil(ps.anchors.size() * 0.4)));
+            std::vector<Seen const*> kept;
+            for (auto const& [sig, seen] : ps.sigs) {
+                if (seen.anchors.size() >= need) kept.push_back(&seen);
+            }
+            std::sort(kept.begin(), kept.end(), [](Seen const* a, Seen const* b) { return a->piece.sx * a->piece.sy > b->piece.sx * b->piece.sy; });
+            for (auto seen : kept) {
+                for (int copy = 0; copy < seen->most; ++copy) {
+                    auto g = matjson::Value::object();
+                    g["id"] = seen->piece.id;
+                    if (seen->piece.rot != 0) g["rotation"] = seen->piece.rot;
+                    double const u = std::round(seen->su / seen->n), v = std::round(seen->sv / seen->n);
+                    if (u != 0) g["u"] = u;
+                    if (v != 0) g["v"] = v;
+                    if (std::fabs(seen->piece.sx - seen->piece.sy) < 0.01) g["scale"] = std::round(seen->piece.sx * 100) / 100;
+                    else {
+                        g["scale_x"] = std::round(seen->piece.sx * 100) / 100;
+                        g["scale_y"] = std::round(seen->piece.sy * 100) / 100;
+                    }
+                    if (seen->piece.fx) g["flip_x"] = true;
+                    if (seen->piece.fy) g["flip_y"] = true;
+                    if (seen->piece.hot) g["hot"] = true;
+                    if (seen->piece.band) g["band"] = true;
+                    stack.push(g);
+                }
+            }
+            glows[part] = stack;
+            auto pi = matjson::Value::object();
+            pi["anchors_with_glow"] = static_cast<int>(ps.anchors.size());
+            pi["kinds_of_glow"] = static_cast<int>(ps.sigs.size());
+            pi["kept"] = static_cast<int>(kept.size());
+            partsInfo[part] = pi;
+        }
+        // Parts the piece has but never lit: no glow there.
+        if (!edges.empty()) {
+            for (char const* part : { "top", "side", "bottom" }) {
+                if (!glows.contains(part)) glows[part] = matjson::Value::array();
+            }
+        }
+        if (!glows.contains("corner")) glows["corner"] = matjson::Value::array();
+
+        // ---- colours, as a brief
+        auto colors = matjson::Value::object();
+        auto opacityOf = [&](int ch) { return std::round(resolveColor(editor, ch).opacity * 100) / 100.0; };
+        if (base) colors["base"] = hexColor(baseC.r, baseC.g, baseC.b);
+        {
+            std::map<int, int> hots;
+            for (auto const& p : pieces) {
+                if (kindOfPiece(p.id) == 2 && isHot(channelOf(p))) hots[channelOf(p)]++;
+            }
+            if (int h = top(hots)) {
+                auto c = resolveColor(editor, h);
+                colors["hot"] = hexColor(c.r, c.g, c.b);
+            }
+        }
+        if (int f = top(fillChannels)) {
+            auto c = resolveColor(editor, f);
+            colors["fill"] = hexColor(c.r, c.g, c.b);
+        }
+        if (int ch = top(outlineChannels)) colors["outlines"] = opacityOf(ch);
+        if (int ch = top(detailChannels)) colors["details"] = opacityOf(ch);
+        if (glowCh) colors["glow"] = opacityOf(glowCh);
+
+        // ---- pulses aimed at the piece (its channels or its groups)
+        std::set<int> channels;
+        for (auto const& p : pieces) {
+            channels.insert(channelOf(p));
+            auto c = resolveColor(editor, channelOf(p));
+            if (c.copyOf) channels.insert(c.copyOf);
+        }
+        struct PulseKey {
+            std::string target, color;
+            double fi, ho, fo;
+            bool operator<(PulseKey const& o) const { return std::tie(target, color, fi, ho, fo) < std::tie(o.target, o.color, o.fi, o.ho, o.fo); }
+        };
+        std::map<PulseKey, std::vector<double>> pulseXs;
+        int hotCh = 0;
+        for (auto const& p : pieces) {
+            if (kindOfPiece(p.id) == 2 && isHot(channelOf(p))) hotCh = channelOf(p);
+        }
+        for (auto obj : allObjects(editor)) {
+            if (obj->m_objectID != 1006) continue;
+            auto kv = parseObjectString(obj->getSaveString(editor));
+            auto num = [&](int key, double def) { auto v = kv.find(key); return v == kv.end() || v->second.empty() ? def : std::atof(v->second.c_str()); };
+            int const target = static_cast<int>(num(51, 0));
+            bool const toGroup = num(52, 0) > 0.5;
+            if (toGroup ? !pieceGroups.contains(target) : !channels.contains(target)) continue;
+            PulseKey k;
+            k.target = toGroup ? fmt::format("group {}", target) : target == base ? "base" : target == hotCh ? "hot" : std::to_string(target);
+            k.color = hexColor(static_cast<int>(num(7, 255)), static_cast<int>(num(8, 255)), static_cast<int>(num(9, 255)));
+            k.fi = num(45, 0);
+            k.ho = num(46, 0);
+            k.fo = num(47, 0);
+            pulseXs[k].push_back(obj->getPositionX());
+        }
+        auto pulses = matjson::Value::array();
+        for (auto& [k, xs] : pulseXs) {
+            std::sort(xs.begin(), xs.end());
+            std::vector<double> gaps;
+            for (size_t i = 1; i < xs.size(); ++i) {
+                if (xs[i] - xs[i - 1] > 1) gaps.push_back(xs[i] - xs[i - 1]);
+            }
+            std::sort(gaps.begin(), gaps.end());
+            auto pj = matjson::Value::object();
+            pj["target"] = k.target;
+            pj["color"] = k.color;
+            pj["fade_in"] = k.fi;
+            pj["hold"] = k.ho;
+            pj["fade_out"] = k.fo;
+            pj["every"] = gaps.empty() ? 150.0 : std::round(gaps[gaps.size() / 2]);
+            pj["seen"] = static_cast<int>(xs.size());
+            pulses.push(pj);
+        }
+
+        // ---- mirror: how much of the deco has a partner mirrored about the structure's middle
+        bool mirror = false;
+        double mirrorShare = 0;
+        if (!pieces.empty()) {
+            double minX = 1e18, maxX = -1e18;
+            for (auto const& p : pieces) {
+                minX = std::min(minX, p.x);
+                maxX = std::max(maxX, p.x);
+            }
+            double const axis = cells.empty() ? (minX + maxX) / 2 : midX;
+            int paired = 0;
+            for (auto const& p : pieces) {
+                for (auto const& o2 : pieces) {
+                    if (o2.id == p.id && std::fabs(o2.x - (2 * axis - p.x)) < 2.5 && std::fabs(o2.y - p.y) < 2.5) {
+                        ++paired;
+                        break;
+                    }
+                }
+            }
+            mirrorShare = static_cast<double>(paired) / pieces.size();
+            mirror = mirrorShare >= 0.6;
+        }
+
+        // ---- the profile
+        auto profile = matjson::Value::object();
+        profile["name"] = name;
+        if (editor->m_level) profile["level"] = std::string(editor->m_level->m_levelName);
+        profile["glows"] = glows;
+        profile["colors"] = colors;
+        profile["pulses"] = pulses;
+        profile["mirror"] = mirror;
+        auto stats = matjson::Value::object();
+        stats["deco_pieces"] = static_cast<int>(pieces.size());
+        stats["glow_pieces"] = glowCount;
+        stats["glows_on_no_part"] = unplaced;
+        stats["body_cells"] = static_cast<int>(cells.size());
+        stats["eyes"] = static_cast<int>(features.size());
+        stats["spikes"] = static_cast<int>(spikes.size());
+        stats["mirrored_share"] = std::round(mirrorShare * 100) / 100;
+        stats["parts"] = partsInfo;
+        profile["stats"] = stats;
+        std::string file = lower(name);
+        for (auto& c : file) {
+            if (!std::isalnum(static_cast<unsigned char>(c))) c = '-';
+        }
+        auto path = referencesDir() / (file + ".json");
+        if (!writeFile(path, profile.dump())) return fail(fmt::format("Couldn't write {}", path.string()));
+        // Optionally make it the default glow for every decorate (glows.json), keeping a backup.
+        if (boolArg(args, "use_as_default", false)) {
+            auto gpath = stylesDir() / "glows.json";
+            matjson::Value current = matjson::Value::object();
+            if (auto text = readFile(gpath)) {
+                writeFile(stylesDir() / "glows.backup.json", *text);
+                if (auto parsed = matjson::parse(*text); parsed && parsed.unwrap().isObject()) current = parsed.unwrap();
+            }
+            for (auto const& field : glows) {
+                if (auto key = field.getKey()) current[*key] = field;
+            }
+            writeFile(gpath, current.dump());
+            profile["written_to_glows_json"] = true;
+        }
+        profile["file"] = path.string();
+        profile["next"] = "Use it: decorate_with_style / plan_deco with reference = this name (its glows, colours, pulses and mirror become the "
+                          "defaults; a brief still wins).";
+        return ok(profile);
+    }
+
+    // A learned reference profile (styles/references/<name>.json), or null.
+    std::optional<matjson::Value> loadReference(std::string const& name) {
+        std::string file = lower(name);
+        for (auto& c : file) {
+            if (!std::isalnum(static_cast<unsigned char>(c))) c = '-';
+        }
+        auto text = readFile(referencesDir() / (file + ".json"));
+        if (!text) return std::nullopt;
+        auto parsed = matjson::parse(*text);
+        if (!parsed || !parsed.unwrap().isObject()) return std::nullopt;
+        return parsed.unwrap();
+    }
 }
