@@ -820,6 +820,31 @@ namespace dm {
         o.density = std::clamp(numArg(args, "density", 1.0), 0.05, 3.0);
         o.consistent = boolArg(args, "consistent", true);
         o.fill = part("fill", true);
+        // The player's own fill pieces (styles/fills.json)
+        if (auto text = readFile(stylesDir() / "fills.json")) {
+            if (auto parsed = matjson::parse(*text); parsed && parsed.unwrap().isObject()) {
+                for (auto const& field : parsed.unwrap()) {
+                    auto key = field.getKey();
+                    if (!key || key->starts_with("_") || !field.isObject()) continue;
+                    MotifPiece p;
+                    p.id = static_cast<int>(field["id"].asInt().unwrapOr(0));
+                    if (p.id <= 0) continue;
+                    p.rot = field["rotation"].asDouble().unwrapOr(0);
+                    p.fx = field["flip_x"].asBool().unwrapOr(false);
+                    p.fy = field["flip_y"].asBool().unwrapOr(false);
+                    p.sx = field["scale_x"].asDouble().unwrapOr(1);
+                    p.sy = field["scale_y"].asDouble().unwrapOr(1);
+                    p.color = static_cast<int>(field["color"].asInt().unwrapOr(0));
+                    p.detail = static_cast<int>(field["detail_color"].asInt().unwrapOr(0));
+                    if (field.contains("z_layer")) zLayerFromName(field["z_layer"].asString().unwrapOr("default"), p.zLayer);
+                    if (field.contains("z_order")) {
+                        p.zOrder = static_cast<int>(field["z_order"].asInt().unwrapOr(0));
+                        p.hasZOrder = true;
+                    }
+                    o.userFills[*key] = p;
+                }
+            }
+        }
         o.seed = static_cast<uint32_t>(intArg(args, "seed", static_cast<int>(std::random_device {}() & 0x7fffffff)));
         o.area = bg;
         o.limit = static_cast<size_t>(std::clamp(intArg(args, "limit", static_cast<int>(kDefaultLimit)), 1, static_cast<int>(kMaxLimit)));

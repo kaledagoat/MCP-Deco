@@ -121,6 +121,8 @@ namespace dm {
         double density = 1.0;   // scales how much gets decorated (1 = as much as the creator did)
         bool consistent = true; // one motif per part (top, sides, bottom, corners, each shape) across the target
         bool fill = true;       // first fill every block and slope with the style's fill piece, then the details
+        // The player's own fills (fills.json): key "blocks" or a shape key. A colour / layer of 0 takes the style's.
+        std::map<std::string, MotifPiece> userFills;
         uint32_t seed = 1;
         Rect area;              // where background patches may go
         size_t limit = 3000;

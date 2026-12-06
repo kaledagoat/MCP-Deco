@@ -6,6 +6,7 @@
 #include <cmath>
 #include <cstdio>
 #include <map>
+#include <optional>
 #include <random>
 #include <unordered_map>
 
@@ -1323,8 +1324,27 @@ namespace dm {
             for (int i = 0; i < static_cast<int>(styles.size()) && blockStyle < 0; ++i) {
                 if (styles[i]->blockFill.id) blockStyle = i;
             }
-            if (blockStyle >= 0) {
-                auto const& p = styles[blockStyle]->blockFill;
+            // The player's own fill wins; its colour / layer default to the style's fill's.
+            auto withStyle = [](MotifPiece p, MotifPiece const* styleFill) {
+                if (styleFill) {
+                    if (!p.color) p.color = styleFill->color;
+                    if (!p.detail) p.detail = styleFill->detail;
+                    if (!p.zLayer) p.zLayer = styleFill->zLayer;
+                    if (!p.hasZOrder && styleFill->hasZOrder) {
+                        p.zOrder = styleFill->zOrder;
+                        p.hasZOrder = true;
+                    }
+                }
+                return p;
+            };
+            std::optional<MotifPiece> blockFill;
+            if (auto u = o.userFills.find("blocks"); u != o.userFills.end()) {
+                blockFill = withStyle(u->second, blockStyle >= 0 ? &styles[blockStyle]->blockFill : nullptr);
+                if (blockStyle < 0) blockStyle = 0;
+            }
+            else if (blockStyle >= 0) blockFill = styles[blockStyle]->blockFill;
+            if (blockFill) {
+                auto const& p = *blockFill;
                 for (auto const& [cx, cy] : cells) {
                     put(p, centerOf(cx), centerOf(cy), p.rot, p.fx, p.fy, blockStyle);
                     res.blocksFilled++;
@@ -1336,11 +1356,15 @@ namespace dm {
                 for (int i = 0; i < static_cast<int>(styles.size()) && fs < 0; ++i) {
                     if (styles[i]->shapeFills.contains(a.shape)) fs = i;
                 }
-                if (fs < 0) {
+                auto user = o.userFills.find(a.shape);
+                if (fs < 0 && user == o.userFills.end()) {
                     res.shapesWithoutFill.insert(a.shape);
                     continue;
                 }
-                auto const& p = styles[fs]->shapeFills.at(a.shape);
+                MotifPiece const p = user != o.userFills.end()
+                    ? withStyle(user->second, fs >= 0 ? &styles[fs]->shapeFills.at(a.shape) : nullptr)
+                    : styles[fs]->shapeFills.at(a.shape);
+                if (fs < 0) fs = 0;
                 double x, y;
                 toWorld(a, p.u, p.v, x, y);
                 double rot = p.rot;
