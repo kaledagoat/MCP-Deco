@@ -158,7 +158,7 @@ namespace dm {
         struct InsideDetail {
             MotifPiece piece;
             double nx = 0, ny = 0;
-            bool outline = false;
+            bool outline = false, glow = false;
         };
         std::vector<InsideDetail> inside;
         uint32_t seed = 1;

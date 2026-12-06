@@ -1622,7 +1622,7 @@ namespace dm {
                 c.flipY = d.piece.fy;
                 res.specs.push_back(c);
                 res.styleOf.push_back(0);
-                res.roleOf.push_back(11);
+                res.roleOf.push_back(d.glow ? 3 : 11); // a glow inside the body is glow (top layer, glow colour)
             }
         }
 

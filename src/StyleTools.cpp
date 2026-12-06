@@ -950,13 +950,15 @@ namespace dm {
             auto f = spriteOf(id);
             for (auto& c : f) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
             if (f.find("gradient") != std::string::npos || f.find("glow") != std::string::npos || f.find("shine") != std::string::npos ||
-                f.find("spiral") != std::string::npos || f.ends_with("_g_001.png")) return 2;
+                f.find("spiral") != std::string::npos || f.ends_with("_g_001.png") || f.find("emptyframe") != std::string::npos ||
+                f.find("small_ball") != std::string::npos) return 2;
             if (f.find("outline") != std::string::npos || f.find("line") != std::string::npos) return 1;
             return 0;
         };
         o.isSpike = [](int id) {
             auto f = spriteOf(id);
             for (auto& c : f) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+            if (f.find("glow") != std::string::npos || f.ends_with("_g_001.png")) return false;
             return f.find("spike") != std::string::npos || f.find("thorn") != std::string::npos;
         };
         o.fill = part("fill", true);
@@ -1043,6 +1045,7 @@ namespace dm {
                 det.nx = d["nx"].asDouble().unwrapOr(0);
                 det.ny = d["ny"].asDouble().unwrapOr(0);
                 det.outline = d["outline"].asBool().unwrapOr(false);
+                det.glow = d["glow"].asBool().unwrapOr(false);
                 o.inside.push_back(det);
             }
         }
@@ -1402,7 +1405,7 @@ namespace dm {
                         case 8: sp.color = fillChannel; break; // eyes: dark, lit by their glows
                         case 9: sp.color = hot; break;
                         case 10: sp.color = eyeOutline; break;
-                        case 11: sp.color = o.pieceKind(sp.id) == 1 ? outline : detail; break;
+                        case 11: sp.color = o.pieceKind(sp.id) == 2 ? glow : o.pieceKind(sp.id) == 1 ? outline : detail; break;
                         default: break;
                         }
                     }
@@ -1871,6 +1874,7 @@ namespace dm {
         // ---- which part each glow sits on, in that part's own frame
         std::map<std::string, PartSeen> parts;
         int unplaced = 0, glowCount = 0;
+        std::set<GameObject*> loneGlows; // glows on no part (a core in the middle of the body...)
         auto note = [&](std::string const& part, std::string const& anchor, MotifPiece q, double u, double v) {
             char buf[160];
             std::snprintf(buf, sizeof buf, "%d|%.0f|%.2f|%.2f|%d%d|%d", q.id, wrap360(std::round(q.rot / 15) * 15), std::round(q.sx * 20) / 20,
@@ -1963,6 +1967,7 @@ namespace dm {
                 continue;
             }
             ++unplaced;
+            loneGlows.insert(p.obj);
         }
 
         // ---- mirror: how much of the deco has a partner mirrored about the structure's middle
@@ -2006,24 +2011,42 @@ namespace dm {
                 double const mx = (bx0 + bx1) / 2, my = (by0 + by1) / 2, hw = (bx1 - bx0) / 2, hh = (by1 - by0) / 2;
                 for (auto const& p : pieces) {
                     int const k = kindOfPiece(p.id);
-                    if (k == 2) continue;
+                    bool const glowHere = k == 2 && loneGlows.contains(p.obj);
+                    if (k == 2 && !glowHere) continue;
                     if (p.x < bx0 + 2 || p.x > bx1 - 2 || p.y < by0 + 2 || p.y > by1 - 2) continue;
                     bool nearSpike = false;
                     for (auto const& sp : spikes) nearSpike = nearSpike || std::hypot(p.x - sp.x, p.y - sp.y) < 16;
                     if (nearSpike) continue;
-                    // block-sized fill pieces are fill, not detail
-                    if (k == 0 && info && info->contains(p.id) && info->at(p.id).w * std::fabs(p.sx) >= 28 && info->at(p.id).h * std::fabs(p.sy) >= 28) continue;
-                    if (mirror && p.x > mx + 1) continue;
+                    // plain block-sized squares are fill, not detail
+                    auto const frame = spriteOf(p.id);
+                    bool const plainSquare = frame.starts_with("lightsquare") || frame.starts_with("square_");
+                    if (k == 0 && plainSquare && info && info->contains(p.id) && info->at(p.id).w * std::fabs(p.sx) >= 28 &&
+                        info->at(p.id).h * std::fabs(p.sy) >= 28) continue;
+                    // Mirrored piece: keep the left half (the mirror redoes the right). A right-side piece with no
+                    // partner on the left is kept by storing it mirrored onto the left.
+                    double px = p.x, rot = p.rot;
+                    bool fx = p.fx;
+                    if (mirror && p.x > mx + 1) {
+                        bool partner = false;
+                        for (auto const& o2 : pieces) {
+                            if (o2.id == p.id && std::fabs(o2.x - (2 * mx - p.x)) < 3 && std::fabs(o2.y - p.y) < 3) partner = true;
+                        }
+                        if (partner) continue;
+                        px = 2 * mx - p.x;
+                        rot = -p.rot;
+                        fx = !p.fx;
+                    }
                     auto d = matjson::Value::object();
                     d["id"] = p.id;
-                    d["nx"] = std::round((p.x - mx) / hw * 1000) / 1000;
+                    d["nx"] = std::round((px - mx) / hw * 1000) / 1000;
                     d["ny"] = std::round((p.y - my) / hh * 1000) / 1000;
-                    if (p.rot != 0) d["rotation"] = wrap360(p.rot);
+                    if (wrap360(rot) != 0) d["rotation"] = wrap360(rot);
                     d["scale_x"] = std::round(p.sx / hw * 10000) / 10000;
                     d["scale_y"] = std::round(p.sy / hw * 10000) / 10000;
-                    if (p.fx) d["flip_x"] = true;
+                    if (fx) d["flip_x"] = true;
                     if (p.fy) d["flip_y"] = true;
                     if (k == 1) d["outline"] = true;
+                    if (glowHere) d["glow"] = true;
                     inside.push(d);
                     if (inside.size() >= 120) break;
                 }
