@@ -312,6 +312,7 @@ namespace dm {
                 double const w = (it == byId.end() ? 30.0 : it->second->w) * std::fabs(sx);
                 double const h = (it == byId.end() ? 30.0 : it->second->h) * std::fabs(sy);
                 bool const slope = obj->getType() == GameObjectType::Slope;
+                if (isStroke(slope, w, h)) continue;
                 if (isGridBlock(slope, w, h)) {
                     gridRects.push_back(toRect(obj->getObjectRect()));
                     continue;

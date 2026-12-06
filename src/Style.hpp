@@ -41,6 +41,7 @@ namespace dm {
     };
     // Whole blocks go on the 30-unit grid; everything else is a shape anchor.
     bool isGridBlock(bool slope, double w, double h);
+    bool isStroke(bool slope, double w, double h); // a thin outline stroke (under 8 units), never a shape anchor
     std::string shapeKey(bool slope, double w, double h);
     using InfoFn = std::function<ObjInfo(int id)>;
 

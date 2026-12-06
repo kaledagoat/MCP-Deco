@@ -518,6 +518,10 @@ namespace dm {
 
     // ------------------------------------------------------------------ CellSet
 
+    bool isStroke(bool slope, double w, double h) {
+        return !slope && std::min(w, h) < 8;
+    }
+
     bool isGridBlock(bool slope, double w, double h) {
         auto whole = [](double v) { double n = std::round(v / kGrid); return n >= 1 && std::fabs(v - n * kGrid) < 1.5; };
         return !slope && whole(w) && whole(h);
@@ -571,6 +575,7 @@ namespace dm {
             auto const& in = info[o.id];
             if (in.kind != Kind::Solid || o.noTouch) continue;
             double w = in.w * std::fabs(o.scaleX), h = in.h * std::fabs(o.scaleY);
+            if (isStroke(in.slope, w, h)) continue; // an outline stroke: part of the structure, not a shape
             if (!isGridBlock(in.slope, w, h)) {
                 ShapeAnchor a;
                 a.shape = shapeKey(in.slope, w, h);
@@ -778,6 +783,24 @@ namespace dm {
             }
         }
 
+        // Fill material: pieces the creator filled blocks with. Outside a block they're the creator's structure
+        // continuing (fake blocks under a platform...), not detail, so edge/corner/shape motifs leave them out.
+        std::set<int> fillIds;
+        {
+            std::map<int, int> byId;
+            for (auto const& [k, e] : blockFills) byId[e.second.id] += e.first;
+            for (auto const& [k, fills] : shapeFillCounts) {
+                for (auto const& [k2, e] : fills) byId[e.second.id] += e.first;
+            }
+            for (auto const& [id, n] : byId) {
+                if (n >= 3) fillIds.insert(id);
+            }
+        }
+        auto dropOutsideFill = [&](std::vector<MotifPiece> pieces) {
+            std::erase_if(pieces, [&](MotifPiece const& p) { return fillIds.contains(p.id) && p.v > 8; });
+            return pieces;
+        };
+
         // Motif banks
         MotifBank topBank, sideBank, bottomBank, cornerBank, cellBank;
         cellBank.maxSize = kMaxBlockPiece;
@@ -808,9 +831,9 @@ namespace dm {
             auto [cx, cy, s] = key;
             decoratedEdges[s]++;
             int period = edgePeriod(cx, cy, s);
-            (s == 0 ? topBank : s == 2 ? bottomBank : sideBank).add(pieces, info, period);
+            (s == 0 ? topBank : s == 2 ? bottomBank : sideBank).add(dropOutsideFill(pieces), info, period);
         }
-        for (auto& [key, pieces] : cornerPieces) cornerBank.add(pieces, info);
+        for (auto& [key, pieces] : cornerPieces) cornerBank.add(dropOutsideFill(pieces), info);
         for (auto& [key, pieces] : cellPieces) {
             int period = 0;
             for (int k = 1; k <= 12; ++k) {
@@ -871,7 +894,11 @@ namespace dm {
                 decorated[a.shape]++;
                 auto& bank = banks[a.shape];
                 bank.maxSize = std::max(kMaxEdgePiece, 1.5 * 2 * std::max(a.hw, a.hh));
-                bank.add(it->second, info);
+                auto pieces = it->second;
+                std::erase_if(pieces, [&](MotifPiece const& p) {
+                    return fillIds.contains(p.id) && (std::fabs(p.u) > a.hw + 4 || std::fabs(p.v) > a.hh + 4);
+                });
+                bank.add(std::move(pieces), info);
             }
             for (auto& [key, bank] : banks) style.shapes[key] = finish(bank, kKeepEdgeMotifs, seen[key], decorated[key]);
         }
