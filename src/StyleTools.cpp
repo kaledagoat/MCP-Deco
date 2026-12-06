@@ -920,8 +920,8 @@ namespace dm {
         std::vector<ShapeAnchor> anchors;
         std::vector<GameObject*> structure;
         std::vector<Rect> strokes;
-        std::vector<PlaceSpec> spikes;
-        splitSolids(objs, rects, anchors, &structure, &strokes, &spikes);
+        std::vector<PlaceSpec> spikes, strokeSpecs;
+        splitSolids(objs, rects, anchors, &structure, &strokes, &spikes, &strokeSpecs);
         auto solids = CellSet::fromRects(rects);
         encloseCells(solids, rects, strokes, anchors);
         if (solids.size() == 0 && anchors.empty()) {
@@ -1034,6 +1034,18 @@ namespace dm {
         }
         o.mirror = boolArg(args, "mirror", reference ? (*reference)["mirror"].asBool().unwrapOr(true) : true);
         o.spikes = spikes;
+        o.strokes = strokeSpecs;
+        if (reference && part("inside", true) && (*reference)["inside"].isArray()) {
+            for (auto const& d : (*reference)["inside"]) {
+                ApplyOptions::InsideDetail det;
+                det.piece = pieceOf(d);
+                if (det.piece.id <= 0) continue;
+                det.nx = d["nx"].asDouble().unwrapOr(0);
+                det.ny = d["ny"].asDouble().unwrapOr(0);
+                det.outline = d["outline"].asBool().unwrapOr(false);
+                o.inside.push_back(det);
+            }
+        }
         o.beams = part("beams", true);
         if (!boolArg(args, "inset", true)) o.insetDepths.clear();
         {
@@ -1390,6 +1402,7 @@ namespace dm {
                         case 8: sp.color = fillChannel; break; // eyes: dark, lit by their glows
                         case 9: sp.color = hot; break;
                         case 10: sp.color = eyeOutline; break;
+                        case 11: sp.color = o.pieceKind(sp.id) == 1 ? outline : detail; break;
                         default: break;
                         }
                     }
@@ -1951,7 +1964,72 @@ namespace dm {
             ++unplaced;
         }
 
-        // ---- the stack each part gets: glows seen on at least 40% of that part's decorated anchors
+        // ---- mirror: how much of the deco has a partner mirrored about the structure's middle
+        bool mirror = false;
+        double mirrorShare = 0;
+        if (!pieces.empty()) {
+            double minX = 1e18, maxX = -1e18;
+            for (auto const& p : pieces) {
+                minX = std::min(minX, p.x);
+                maxX = std::max(maxX, p.x);
+            }
+            double const axis = cells.empty() ? (minX + maxX) / 2 : midX;
+            int paired = 0;
+            for (auto const& p : pieces) {
+                for (auto const& o2 : pieces) {
+                    if (o2.id == p.id && std::fabs(o2.x - (2 * axis - p.x)) < 2.5 && std::fabs(o2.y - p.y) < 2.5) {
+                        ++paired;
+                        break;
+                    }
+                }
+            }
+            mirrorShare = static_cast<double>(paired) / pieces.size();
+            mirror = mirrorShare >= 0.6;
+        }
+
+        // ---- details inside the body: every non-glow piece within the structure's box, away from spikes and eyes,
+        // as fractions of the box's half size from its middle (only the left half when mirrored, the mirror redoes it)
+        auto inside = matjson::Value::array();
+        {
+            double bx0 = 1e18, bx1 = -1e18, by0 = 1e18, by1 = -1e18;
+            auto grow = [&](Rect const& r) {
+                bx0 = std::min(bx0, r.minX);
+                bx1 = std::max(bx1, r.maxX);
+                by0 = std::min(by0, r.minY);
+                by1 = std::max(by1, r.maxY);
+            };
+            for (auto const& r : rects) grow(r);
+            for (auto const& r : strokes) grow(r);
+            for (auto const& [cx, cy] : cells) grow({ cx * 30.0, cy * 30.0, cx * 30.0 + 30, cy * 30.0 + 30 });
+            if (bx0 < bx1 && by0 < by1) {
+                double const mx = (bx0 + bx1) / 2, my = (by0 + by1) / 2, hw = (bx1 - bx0) / 2, hh = (by1 - by0) / 2;
+                for (auto const& p : pieces) {
+                    int const k = kindOfPiece(p.id);
+                    if (k == 2) continue;
+                    if (p.x < bx0 + 2 || p.x > bx1 - 2 || p.y < by0 + 2 || p.y > by1 - 2) continue;
+                    bool nearSpike = false;
+                    for (auto const& sp : spikes) nearSpike = nearSpike || std::hypot(p.x - sp.x, p.y - sp.y) < 16;
+                    if (nearSpike) continue;
+                    // block-sized fill pieces are fill, not detail
+                    if (k == 0 && info && info->contains(p.id) && info->at(p.id).w * std::fabs(p.sx) >= 28 && info->at(p.id).h * std::fabs(p.sy) >= 28) continue;
+                    if (mirror && p.x > mx + 1) continue;
+                    auto d = matjson::Value::object();
+                    d["id"] = p.id;
+                    d["nx"] = std::round((p.x - mx) / hw * 1000) / 1000;
+                    d["ny"] = std::round((p.y - my) / hh * 1000) / 1000;
+                    if (p.rot != 0) d["rotation"] = wrap360(p.rot);
+                    d["scale_x"] = std::round(p.sx / hw * 10000) / 10000;
+                    d["scale_y"] = std::round(p.sy / hw * 10000) / 10000;
+                    if (p.fx) d["flip_x"] = true;
+                    if (p.fy) d["flip_y"] = true;
+                    if (k == 1) d["outline"] = true;
+                    inside.push(d);
+                    if (inside.size() >= 120) break;
+                }
+            }
+        }
+
+        // ---- the stack each part gets: glows seen on at least 30% of that part's decorated anchors
         auto glows = matjson::Value::object();
         auto partsInfo = matjson::Value::object();
         for (auto const& [part, ps] : parts) {
@@ -2089,29 +2167,6 @@ namespace dm {
             pulses.push(pj);
         }
 
-        // ---- mirror: how much of the deco has a partner mirrored about the structure's middle
-        bool mirror = false;
-        double mirrorShare = 0;
-        if (!pieces.empty()) {
-            double minX = 1e18, maxX = -1e18;
-            for (auto const& p : pieces) {
-                minX = std::min(minX, p.x);
-                maxX = std::max(maxX, p.x);
-            }
-            double const axis = cells.empty() ? (minX + maxX) / 2 : midX;
-            int paired = 0;
-            for (auto const& p : pieces) {
-                for (auto const& o2 : pieces) {
-                    if (o2.id == p.id && std::fabs(o2.x - (2 * axis - p.x)) < 2.5 && std::fabs(o2.y - p.y) < 2.5) {
-                        ++paired;
-                        break;
-                    }
-                }
-            }
-            mirrorShare = static_cast<double>(paired) / pieces.size();
-            mirror = mirrorShare >= 0.6;
-        }
-
         // ---- the profile
         auto profile = matjson::Value::object();
         profile["name"] = name;
@@ -2120,6 +2175,7 @@ namespace dm {
         profile["colors"] = colors;
         profile["pulses"] = pulses;
         profile["mirror"] = mirror;
+        profile["inside"] = inside;
         auto stats = matjson::Value::object();
         stats["deco_pieces"] = static_cast<int>(pieces.size());
         stats["glow_pieces"] = glowCount;
@@ -2127,6 +2183,7 @@ namespace dm {
         stats["body_cells"] = static_cast<int>(cells.size());
         stats["eyes"] = static_cast<int>(features.size());
         stats["spikes"] = static_cast<int>(spikes.size());
+        stats["inside_details"] = static_cast<int>(inside.size());
         stats["mirrored_share"] = std::round(mirrorShare * 100) / 100;
         stats["parts"] = partsInfo;
         profile["stats"] = stats;
