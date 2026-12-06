@@ -1699,7 +1699,7 @@ namespace dm {
             // corners, sunbursts in the lower corners, the sun on the bottom middle with rays that stop short of
             // both, the diamond chain from the top down to the sun's ring. Small bodies drop the sunbursts.
             auto wants = [&](char const* n) { return std::find(o.drawShapes.begin(), o.drawShapes.end(), n) != o.drawShapes.end(); };
-            bool const small = W < 120 || H < 75;
+            bool const smallBody = W < 120 || H < 75;
             bool const wantSun = wants("sun"), wantMed = wants("medallions"), wantChain = wants("diamond_chain");
             bool const wantBurst = wants("sunbursts") && !(wantSun && W < 150);
             double const pad = std::max(2.5, 0.08 * std::min(W, H));
@@ -1831,7 +1831,7 @@ namespace dm {
                     path(ring(mx, sunY, sunR, 0, 180, 10), false);
                     if (sunR > 7) path(ring(mx, sunY, sunR - 2.2 * s, 0, 180, 10), false);
                     if (sunRays > sunR + 4 * s) {
-                        std::vector<double> angles = small ? std::vector<double> { 45.0, 90.0, 135.0 }
+                        std::vector<double> angles = smallBody ? std::vector<double> { 45.0, 90.0, 135.0 }
                                                            : std::vector<double> { 30.0, 60.0, 90.0, 120.0, 150.0 };
                         for (double a : angles) {
                             if (wantChain && std::fabs(a - 90) < 1) continue;
