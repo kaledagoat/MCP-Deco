@@ -36,6 +36,9 @@ namespace dm {
 
         // ------------------------------------------------------------------ helpers
 
+        // The level string stores y without the ground's 90 units; the editor (and every tool) adds them.
+        constexpr double kGroundOffset = 90.0;
+
         std::string kindOf(GameObject* obj) {
             // The game's own getType() and id/sprite checks, not raw member fields: those offsets can be wrong in the
             // bindings, which left every object as "other" (no blocks, no deco, so styles learned nothing).
@@ -245,7 +248,11 @@ namespace dm {
             for (auto& spec : specs) {
                 if (auto err = checkPlaceable(spec.id)) return fail(*err);
                 if (spec.editorLayer < 0 && editor->m_currentLayer >= 0) spec.editorLayer = editor->m_currentLayer;
-                text += buildObjectString(spec);
+                // Tools work in the editor's coordinates (ground top at y = 90); the level string keeps y without the
+                // ground's 90 units, so take them off here.
+                PlaceSpec saved = spec;
+                saved.y -= kGroundOffset;
+                text += buildObjectString(saved);
                 text += ';';
             }
             auto created = editor->createObjectsFromString(text, true, false);
@@ -456,7 +463,7 @@ namespace dm {
                 o["kind"] = kind;
                 if (get(121) == "1") o["no_touch"] = true;
                 o["x"] = num(2, obj->getPositionX());
-                o["y"] = num(3, obj->getPositionY());
+                o["y"] = num(3, obj->getPositionY() - kGroundOffset) + kGroundOffset;
                 auto box = obj->boundingBox();
                 o["w"] = std::round(box.size.width * 10) / 10;
                 o["h"] = std::round(box.size.height * 10) / 10;
