@@ -950,7 +950,7 @@ namespace dm {
             auto f = spriteOf(id);
             for (auto& c : f) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
             if (f.find("gradient") != std::string::npos || f.find("glow") != std::string::npos || f.find("shine") != std::string::npos ||
-                f.find("spiral") != std::string::npos) return 2;
+                f.find("spiral") != std::string::npos || f.ends_with("_g_001.png")) return 2;
             if (f.find("outline") != std::string::npos || f.find("line") != std::string::npos) return 1;
             return 0;
         };
@@ -1806,7 +1806,8 @@ namespace dm {
             auto f = spriteOf(id);
             for (auto& c : f) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
             if (f.find("gradient") != std::string::npos || f.find("glow") != std::string::npos || f.find("shine") != std::string::npos ||
-                f.find("spiral") != std::string::npos || f.find("emptyframe") != std::string::npos || f.find("small_ball") != std::string::npos) return 2;
+                f.find("spiral") != std::string::npos || f.find("emptyframe") != std::string::npos || f.find("small_ball") != std::string::npos ||
+                f.ends_with("_g_001.png")) return 2;
             if (f.find("outline") != std::string::npos || f.find("line") != std::string::npos) return 1;
             return 0;
         };
@@ -1924,7 +1925,7 @@ namespace dm {
                     q.rot = wrap360(p.rot);
                     q.sx = p.sx;
                     q.sy = p.sy;
-                    q.fx = p.fx;
+                    q.fx = toMid < 0 ? !p.fx : p.fx; // the right eye is the left one mirrored: one stack for both
                     q.fy = p.fy;
                     note("feature", fmt::format("f{}", i), q, (p.x - a.x) * (toMid == 0 ? 1 : toMid), p.y - a.y);
                     onFeature = true;
