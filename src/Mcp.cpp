@@ -300,6 +300,7 @@ namespace dm {
               "palette": {"type": "string", "enum": ["import", "keep", "none"], "description": "import (default): bring the styles' colours in; keep: use the styles' channel numbers as they are; none: objects' default colours."},
               "groups": {"type": "array", "items": {"type": "integer"}, "description": "Group IDs to put every new piece in (to animate them later)."},
               "pulses": {"type": "boolean", "description": "Layered: pulse triggers on the colour family (default true): the base channel on the beat, the eyes' hot core flickering, with the styles' creators' timings."},
+              "pulses_only": {"type": "boolean", "description": "decorate_with_style: place only brief.pulses (targets as channel numbers) for deco that's already there; nothing else changes."},
               "brief": {"type": "object", "description": "The edited editable_brief from plan_deco: colors {base, hot (hex), outlines, details, glow, beams, ring_light (opacity 0-1)}, glows (glows.json format, per part), pulses (list of {name, target: base|hot|channel, color, fade_in, hold, fade_out, from_x, to_x, every} or {x: [...]}, or false for none)."}
             }}
           },
@@ -337,6 +338,7 @@ namespace dm {
               "palette": {"type": "string", "enum": ["import", "keep", "none"], "description": "import (default): bring the styles' colours in; keep: use the styles' channel numbers as they are; none: objects' default colours."},
               "groups": {"type": "array", "items": {"type": "integer"}, "description": "Group IDs to put every new piece in (to animate them later)."},
               "pulses": {"type": "boolean", "description": "Layered: pulse triggers on the colour family (default true): the base channel on the beat, the eyes' hot core flickering, with the styles' creators' timings."},
+              "pulses_only": {"type": "boolean", "description": "decorate_with_style: place only brief.pulses (targets as channel numbers) for deco that's already there; nothing else changes."},
               "brief": {"type": "object", "description": "The edited editable_brief from plan_deco: colors {base, hot (hex), outlines, details, glow, beams, ring_light (opacity 0-1)}, glows (glows.json format, per part), pulses (list of {name, target: base|hot|channel, color, fade_in, hold, fade_out, from_x, to_x, every} or {x: [...]}, or false for none)."}
             }}
           },

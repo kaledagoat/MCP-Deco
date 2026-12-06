@@ -762,11 +762,14 @@ namespace dm {
     namespace {
     ToolResult decorateImpl(matjson::Value const& args, bool plan) {
         auto const brief = args["brief"].isObject() ? args["brief"] : matjson::Value::object();
+        // pulses_only: add just the brief's pulse triggers (targets as channel numbers) to deco that's already there.
+        bool const pulsesOnly = !plan && boolArg(args, "pulses_only", false);
+        bool const dry = plan || pulsesOnly;
         // Every colour this run sets: applied at once, or (plan) only written into the brief.
         std::map<int, PlannedColor> planned;
         auto setColor = [&](LevelEditorLayer* ed, int ch, cocos2d::ccColor3B c, bool blending, float opacity, int copyOf = 0, std::string role = "") {
             planned[ch] = { c.r, c.g, c.b, blending, opacity, copyOf, role };
-            if (plan) return;
+            if (dry) return;
             setChannelColor(ed, ch, c, blending, opacity);
             if (!copyOf) return;
             for (auto m : { ed->m_levelSettings ? ed->m_levelSettings->m_effectManager : nullptr, ed->m_effectManager }) {
@@ -1141,7 +1144,7 @@ namespace dm {
                 if (auto it = mapping.find({ styleOf[i], specs[i].color }); it != mapping.end()) specs[i].color = it->second;
                 if (auto it = mapping.find({ styleOf[i], specs[i].detailColor }); it != mapping.end()) specs[i].detailColor = it->second;
             }
-            if (!plan && editor->m_objects) editor->updateObjectColors(editor->m_objects);
+            if (!dry && editor->m_objects) editor->updateObjectColors(editor->m_objects);
         } else if (palette != "keep") {
             return fail("palette must be import, keep or none");
         }
@@ -1213,7 +1216,7 @@ namespace dm {
             auto hiddenUids = matjson::Value::array();
             for (auto obj : structure) {
                 if (obj->m_isHide) continue;
-                if (!plan) obj->m_isHide = true;
+                if (!dry) obj->m_isHide = true;
                 hiddenUids.push(obj->m_uniqueID);
             }
             if (hiddenUids.size()) {
@@ -1568,6 +1571,12 @@ namespace dm {
             return ok(out);
         }
 
+        if (pulsesOnly) {
+            if (triggers.empty()) return fail("No pulses to add: give brief.pulses with target channel numbers.");
+            auto pe = matjson::Value::object();
+            pe["pulses"] = pulsesOut;
+            return placeBatch(editor, std::move(triggers), "pulse triggers", pe);
+        }
         extra["timings_ms"] = timings;
         auto result = placeBatch(editor, std::move(specs), "styled decoration", extra);
         if (!triggers.empty() && !result.isError) {

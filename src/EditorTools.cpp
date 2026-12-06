@@ -247,7 +247,12 @@ namespace dm {
             if (specs.empty()) return fail(fmt::format("Nothing to place: {}", what));
             std::string text;
             for (auto& spec : specs) {
-                if (auto err = checkPlaceable(spec.id)) return fail(*err);
+                // Pulse triggers the deco tools build themselves (with their settings) are allowed; nothing else that
+                // isn't decoration.
+                bool const ownPulse = spec.id == 1006 && !spec.keys.empty();
+                if (!ownPulse) {
+                    if (auto err = checkPlaceable(spec.id)) return fail(*err);
+                }
                 if (spec.editorLayer < 0 && editor->m_currentLayer >= 0) spec.editorLayer = editor->m_currentLayer;
                 // Tools work in the editor's coordinates (ground top at y = 90); the level string keeps y without the
                 // ground's 90 units, so take them off here.
