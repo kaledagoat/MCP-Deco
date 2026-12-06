@@ -1271,6 +1271,12 @@ namespace dm {
 
         // Layered: the motifs' glow is left out here; the glow layer at the end puts one glow per part.
         bool const glowLayer = o.layered && static_cast<bool>(o.pieceKind);
+        // A big spike (as tall as the spike motif's own) gets the full motif; smaller ones only its centred glow.
+        auto bigSpike = [&](int id, double scaleY) {
+            if (!o.spriteHeight || o.spikeSeenId <= 0) return true;
+            double const ref = o.spriteHeight(o.spikeSeenId) * std::fabs(o.spikeSelfSy);
+            return o.spriteHeight(id) * std::fabs(scaleY) >= 0.8 * ref;
+        };
         // A shape walled in by blocks on all four sides is a feature (an eye).
         auto isFeature = [&](ShapeAnchor const& a) {
             bool const turned = std::fmod(std::fabs(a.rot), 180.0) > 45 && std::fmod(std::fabs(a.rot), 180.0) < 135;
@@ -1717,8 +1723,10 @@ namespace dm {
             for (auto const& sp : o.spikes) {
                 if (res.specs.size() >= o.limit) break;
                 PlaceSpec c = sp;
-                c.scaleX *= o.spikeSelfSx;
-                c.scaleY *= o.spikeSelfSy;
+                if (bigSpike(sp.id, sp.scaleY)) {
+                    c.scaleX *= o.spikeSelfSx;
+                    c.scaleY *= o.spikeSelfSy;
+                }
                 c.noTouch = true;
                 c.color = c.detailColor = 0;
                 res.specs.push_back(c);
@@ -1922,7 +1930,9 @@ namespace dm {
                         if ((res.roleOf[i] != 1 && res.roleOf[i] != 7) || !o.isSpike(res.specs[i].id)) continue;
                         auto const sp = res.specs[i];
                         double const r = sp.rotation * 3.14159265358979 / 180.0;
+                        bool const big = bigSpike(sp.id, sp.scaleY / (res.roleOf[i] == 7 ? 1.0 : 1.0));
                         for (auto const& p : g->second) {
+                            if (!big && (p.asDetail || std::fabs(p.u) > 3)) continue; // small spike: centred glow only
                             double const u = (sp.flipX ? -p.u : p.u) * sp.scaleX, v = (sp.flipY ? -p.v : p.v) * sp.scaleY;
                             putGlow(p, res.styleOf[i], sp.x + u * std::cos(r) + v * std::sin(r), sp.y - u * std::sin(r) + v * std::cos(r),
                                 sp.rotation + p.rot, sp.flipX != p.fx, sp.flipY != p.fy, sp.scaleX, sp.scaleY);

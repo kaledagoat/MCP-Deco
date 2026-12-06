@@ -1043,6 +1043,7 @@ namespace dm {
                 if (!g.isObject() || !g["spike_self"].isObject()) return false;
                 o.spikeSelfSx = g["spike_self"]["scale_x"].asDouble().unwrapOr(1);
                 o.spikeSelfSy = g["spike_self"]["scale_y"].asDouble().unwrapOr(1);
+                o.spikeSeenId = static_cast<int>(g["spike_self"]["id_seen"].asInt().unwrapOr(0));
                 return true;
             };
             if (!selfFrom(brief["glows"])) {
@@ -1081,6 +1082,12 @@ namespace dm {
         {
             std::string infoError;
             auto info = objectInfo(infoError, true);
+            o.spriteHeight = [info](int id) {
+                if (info) {
+                    if (auto it = info->find(id); it != info->end()) return it->second.h;
+                }
+                return 30.0;
+            };
             o.spriteLength = [info](int id) {
                 if (info) {
                     if (auto it = info->find(id); it != info->end()) return it->second.w;

@@ -167,6 +167,10 @@ namespace dm {
         std::vector<std::string> drawShapes;
         // The spike motif's own spike size (glows.json "spike_self"): each spike copy is scaled by this.
         double spikeSelfSx = 1, spikeSelfSy = 1;
+        // Only spikes about as tall as the motif's own (spikeSeenId) get the full motif; smaller ones get its centred
+        // glow only, at their own width.
+        int spikeSeenId = 0;
+        std::function<double(int id)> spriteHeight;
         uint32_t seed = 1;
         Rect area;              // where background patches may go
         size_t limit = 3000;
