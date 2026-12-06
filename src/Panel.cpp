@@ -6,6 +6,7 @@
 #include <Geode/ui/MDTextArea.hpp>
 #include <Geode/ui/Popup.hpp>
 #include <Geode/ui/TextInput.hpp>
+#include <asp/fs/std.hpp>
 
 #include <atomic>
 #include <cstdlib>
@@ -121,7 +122,8 @@ namespace {
         }
         // The deco server's address goes with every run (a small config file), so the tools connect whatever folder
         // Claude Code starts in.
-        auto mcpFile = Mod::get()->getSaveDir() / "panel-mcp.json";
+        auto saveDir = Mod::get()->getSaveDir().toStdPath();
+        std::filesystem::path mcpFile = saveDir ? (*saveDir / "panel-mcp.json") : std::filesystem::path("panel-mcp.json");
         {
             int const port = static_cast<int>(Mod::get()->getSettingValue<int64_t>("port"));
             auto cfg = matjson::Value::object();
