@@ -1626,6 +1626,85 @@ namespace dm {
             }
         }
 
+        // Drawn shapes: straight lines made of the 3D-line piece 507 (a 30-unit line 4 units above its centre), turned
+        // to each segment and stretched to its length, so any flat shape can be drawn edge by edge.
+        if (glowLayer && !o.shapes.empty() && !cells.empty()) {
+            double x0 = 1e18, x1 = -1e18, y0 = 1e18, y1 = -1e18;
+            for (auto const& [cx, cy] : cells) {
+                x0 = std::min(x0, cx * kGrid);
+                x1 = std::max(x1, cx * kGrid + kGrid);
+                y0 = std::min(y0, cy * kGrid);
+                y1 = std::max(y1, cy * kGrid + kGrid);
+            }
+            double const mx = (x0 + x1) / 2, my = (y0 + y1) / 2, hh = (y1 - y0) / 2;
+            double const s = std::clamp(hh / 45.0, 0.5, 3.0); // sizes were made on a body 3 blocks tall
+            auto seg = [&](double ax, double ay, double bx, double by) {
+                if (res.specs.size() >= o.limit) return;
+                double const dx = bx - ax, dy = by - ay, len = std::hypot(dx, dy);
+                if (len < 0.5) return;
+                double const th = -std::atan2(dy, dx) * 180.0 / 3.14159265358979, r = th * 3.14159265358979 / 180.0;
+                PlaceSpec c;
+                c.id = 507;
+                c.x = (ax + bx) / 2 - 4 * std::sin(r);
+                c.y = (ay + by) / 2 - 4 * std::cos(r);
+                c.rotation = norm360(th);
+                c.scaleX = len / 30;
+                c.noTouch = true;
+                res.specs.push_back(c);
+                res.styleOf.push_back(0);
+                res.roleOf.push_back(12);
+            };
+            auto path = [&](std::vector<std::pair<double, double>> const& p, bool closed) {
+                for (size_t i = 0; i + 1 < p.size(); ++i) seg(p[i].first, p[i].second, p[i + 1].first, p[i + 1].second);
+                if (closed && p.size() > 2) seg(p.back().first, p.back().second, p[0].first, p[0].second);
+            };
+            for (auto const& name : o.shapes) {
+                if (name == "mouth") {
+                    // a zigzag row of teeth across the lower body, the ends turning down
+                    double const lo = my - 0.78 * hh, hi = my - 0.56 * hh, half = (x1 - x0) / 2 - 22 * s;
+                    int teeth = std::max(4, static_cast<int>(std::round(2 * half / (9.5 * s))));
+                    if (teeth % 2) ++teeth;
+                    std::vector<std::pair<double, double>> p { { mx - half, (lo + hi) / 2 } };
+                    for (int i = 0; i <= teeth; ++i) p.push_back({ mx - half + 2 * half * i / teeth, i % 2 == 0 ? lo : hi });
+                    p.push_back({ mx + half, (lo + hi) / 2 });
+                    path(p, false);
+                    seg(mx - half, (lo + hi) / 2, mx - half - 3 * s, (lo + hi) / 2 - 7 * s);
+                    seg(mx + half, (lo + hi) / 2, mx + half + 3 * s, (lo + hi) / 2 - 7 * s);
+                } else if (name == "core_frame") {
+                    std::vector<std::pair<double, double>> p;
+                    for (int i = 0; i < 6; ++i) {
+                        double const a = (30 + 60 * i) * 3.14159265358979 / 180.0;
+                        p.push_back({ mx + 17 * s * std::cos(a), my + 17 * s * std::sin(a) });
+                    }
+                    path(p, true);
+                } else if (name == "nose") {
+                    path({ { mx - 7 * s, my - 14 * s }, { mx, my - 19 * s }, { mx + 7 * s, my - 14 * s } }, false);
+                } else if (name == "forehead") {
+                    double const fy = my + 0.71 * hh;
+                    path({ { mx, fy + 8 * s }, { mx + 5 * s, fy }, { mx, fy - 8 * s }, { mx - 5 * s, fy } }, true);
+                } else if (name == "corner_cuts") {
+                    double const c = 11 * s;
+                    seg(x0, y0 + c, x0 + c, y0);
+                    seg(x1, y0 + c, x1 - c, y0);
+                    seg(x0, y1 - c, x0 + c, y1);
+                    seg(x1, y1 - c, x1 - c, y1);
+                } else if (name == "corner_brackets") {
+                    // the bend piece 506 as it is, in the top inner corners (mirrored)
+                    for (int side = 0; side < 2 && res.specs.size() < o.limit; ++side) {
+                        PlaceSpec c;
+                        c.id = 506;
+                        c.x = side ? x1 - 27 : x0 + 27;
+                        c.y = y1 - 13;
+                        c.flipX = side == 1;
+                        c.noTouch = true;
+                        res.specs.push_back(c);
+                        res.styleOf.push_back(0);
+                        res.roleOf.push_back(12);
+                    }
+                }
+            }
+        }
+
         // The structure's own spikes: a no-touch deco copy of each (the original gets hidden), so they take the colours
         // and the spike glow like the rest.
         if (glowLayer) {
@@ -1917,7 +1996,7 @@ namespace dm {
                         spec.hasZOrder = true;
                     }
                 }
-                else if (role == 7 || role == 10 || role == 11) {
+                else if (role == 7 || role == 10 || role == 11 || role == 12) {
                     spec.zLayer = t1;
                 }
                 else if (role == 8) {

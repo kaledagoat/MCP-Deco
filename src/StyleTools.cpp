@@ -1037,6 +1037,21 @@ namespace dm {
         o.mirror = boolArg(args, "mirror", reference ? (*reference)["mirror"].asBool().unwrapOr(true) : true);
         o.spikes = spikes;
         o.strokes = strokeSpecs;
+        // Drawn shapes: the brief's list (or false), else the reference's, else styles/shapes.json.
+        {
+            auto names = [](matjson::Value const& v) {
+                std::vector<std::string> out;
+                if (v.isArray()) {
+                    for (auto const& e : v) {
+                        if (e.isString()) out.push_back(e.asString().unwrapOr(""));
+                    }
+                }
+                return out;
+            };
+            if (brief.contains("shapes")) o.shapes = names(brief["shapes"]);
+            else if (reference && (*reference).contains("shapes")) o.shapes = names((*reference)["shapes"]);
+            else if (auto json = readJson("shapes.json")) o.shapes = names((*json)["shapes"]);
+        }
         if (reference && part("inside", true) && (*reference)["inside"].isArray()) {
             for (auto const& d : (*reference)["inside"]) {
                 ApplyOptions::InsideDetail det;
@@ -1405,6 +1420,7 @@ namespace dm {
                         case 8: sp.color = fillChannel; break; // eyes: dark, lit by their glows
                         case 9: sp.color = hot; break;
                         case 10: sp.color = eyeOutline; break;
+                        case 12: sp.color = outline; break;
                         case 11: sp.color = o.pieceKind(sp.id) == 2 ? glow : o.pieceKind(sp.id) == 1 ? outline : detail; break;
                         default: break;
                         }
@@ -1578,13 +1594,13 @@ namespace dm {
             if (structBox) structJson["bounds"] = fmt::format("x {:.0f}-{:.0f}, y {:.0f}-{:.0f}", structBox->minX, structBox->maxX, structBox->minY, structBox->maxY);
             out["structure"] = structJson;
             // Layers, bottom to top, with the pieces each uses.
-            char const* roleName[11] = { "1 fill", "2 details/outlines", "background", "4 glow", "1b bevel light edge", "1c bevel dark panel", "0 beams (B2)",
-                "3 spikes", "1d eyes (dark)", "4b hot glow core", "3b eye outline" };
+            char const* roleName[13] = { "1 fill", "2 details/outlines", "background", "4 glow", "1b bevel light edge", "1c bevel dark panel", "0 beams (B2)",
+                "3 spikes", "1d eyes (dark)", "4b hot glow core", "3b eye outline", "3c inside details", "3d drawn shapes" };
             std::map<std::string, std::map<std::string, int>> layers;
             for (size_t i = 0; i < specs.size(); ++i) {
                 auto const& sp = specs[i];
                 std::string const piece = fmt::format("{} {} ch{}{}", sp.id, spriteOf(sp.id), sp.color, sp.zLayer ? fmt::format(" {}", zLayerName(sp.zLayer)) : "");
-                layers[roleName[std::min<int>(roles[i], 10)]][piece]++;
+                layers[roleName[std::min<int>(roles[i], 12)]][piece]++;
             }
             auto layersJson = matjson::Value::object();
             for (auto const& [name, pieces] : layers) {
@@ -1625,6 +1641,9 @@ namespace dm {
             }
             editable["colors"] = ec;
             editable["pulses"] = pulsesOut;
+            auto shapesJson = matjson::Value::array();
+            for (auto const& n : o.shapes) shapesJson.push(n);
+            editable["shapes"] = shapesJson;
             out["editable_brief"] = editable;
             out["counts"] = fmt::format("{} pieces + {} pulse triggers", specs.size(), triggers.size());
             out["next"] = "Show this brief to the player, change what they ask for in editable_brief, then call decorate_with_style with the "
