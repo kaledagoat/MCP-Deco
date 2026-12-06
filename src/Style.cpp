@@ -1930,12 +1930,20 @@ namespace dm {
                         if ((res.roleOf[i] != 1 && res.roleOf[i] != 7) || !o.isSpike(res.specs[i].id)) continue;
                         auto const sp = res.specs[i];
                         double const r = sp.rotation * 3.14159265358979 / 180.0;
-                        bool const big = bigSpike(sp.id, sp.scaleY / (res.roleOf[i] == 7 ? 1.0 : 1.0));
+                        bool const big = bigSpike(sp.id, sp.scaleY);
+                        // A small spike gets the motif's glow shrunk to its height (the motif's own width ratio kept).
+                        double k = 1;
+                        if (!big && o.spriteHeight && o.spikeSeenId > 0) {
+                            double const ref = o.spriteHeight(o.spikeSeenId) * std::fabs(o.spikeSelfSy);
+                            if (ref > 0) k = o.spriteHeight(sp.id) * std::fabs(sp.scaleY) / ref;
+                        }
+                        double const gsx = big ? sp.scaleX : o.spikeSelfSx * k * (sp.scaleX < 0 ? -1 : 1);
+                        double const gsy = big ? sp.scaleY : o.spikeSelfSy * k;
                         for (auto const& p : g->second) {
                             if (!big && (p.asDetail || std::fabs(p.u) > 3)) continue; // small spike: centred glow only
-                            double const u = (sp.flipX ? -p.u : p.u) * sp.scaleX, v = (sp.flipY ? -p.v : p.v) * sp.scaleY;
+                            double const u = (sp.flipX ? -p.u : p.u) * gsx, v = (sp.flipY ? -p.v : p.v) * gsy;
                             putGlow(p, res.styleOf[i], sp.x + u * std::cos(r) + v * std::sin(r), sp.y - u * std::sin(r) + v * std::cos(r),
-                                sp.rotation + p.rot, sp.flipX != p.fx, sp.flipY != p.fy, sp.scaleX, sp.scaleY);
+                                sp.rotation + p.rot, sp.flipX != p.fx, sp.flipY != p.fy, gsx, gsy);
                             res.glowOf["spike"] = p.id;
                         }
                     }
