@@ -21,6 +21,11 @@ namespace dm {
         constexpr size_t kKeepInteriorMotifs = 60;
         constexpr size_t kKeepPatches = 160;
         constexpr size_t kMaxPiecesPerMotif = 40;
+        // Biggest piece (its longer side, scaled) a motif may keep: bigger ones belong to a large composition, not
+        // to the edge or block they happen to be near, and swamp a small target.
+        constexpr double kMaxEdgePiece = 45;
+        constexpr double kMaxBlockPiece = 60;
+        constexpr double kMaxPatchPiece = 135;
 
         // Edge / corner frames. Side 0 = top (normal up), then clockwise: right, bottom, left. Each frame is the
         // top frame turned clockwise by `base` degrees (the game's rotation direction).
@@ -68,6 +73,29 @@ namespace dm {
             return p;
         }
 
+        // Drop pieces too big for the anchor, and stacked copies (same piece within a few units: creators stack
+        // strokes, but stamped on a small target the stack reads as a blob).
+        void cleanPieces(std::vector<MotifPiece>& pieces, std::unordered_map<int, ObjInfo> const& info, double maxSize) {
+            std::vector<MotifPiece> out;
+            for (auto const& p : pieces) {
+                auto it = info.find(p.id);
+                double w = it == info.end() ? 30 : it->second.w, h = it == info.end() ? 30 : it->second.h;
+                if (std::max(w * std::fabs(p.sx), h * std::fabs(p.sy)) > maxSize) continue;
+                bool dup = false;
+                for (auto const& q : out) {
+                    double dr = std::fabs(norm360(p.rot - q.rot));
+                    if (q.id == p.id && q.color == p.color && q.detail == p.detail && q.zLayer == p.zLayer &&
+                        std::min(dr, 360 - dr) <= 5 && std::fabs(q.sx - p.sx) < 0.05 && std::fabs(q.sy - p.sy) < 0.05 &&
+                        std::fabs(q.u - p.u) <= 4 && std::fabs(q.v - p.v) <= 4) {
+                        dup = true;
+                        break;
+                    }
+                }
+                if (!dup) out.push_back(p);
+            }
+            pieces = std::move(out);
+        }
+
         // Same pieces at about the same place = the same motif.
         std::string signature(std::vector<MotifPiece> pieces) {
             std::sort(pieces.begin(), pieces.end(), [](auto const& a, auto const& b) {
@@ -101,9 +129,11 @@ namespace dm {
             std::unordered_map<std::string, Motif> bySig;
             std::unordered_map<std::string, std::vector<int>> periods;
             std::vector<std::string> order;
+            double maxSize = kMaxEdgePiece;
 
             // `period`: how many cells further along its row the next decorated anchor was (0 = unknown).
             void add(std::vector<MotifPiece> pieces, std::unordered_map<int, ObjInfo> const& info, int period = 0) {
+                cleanPieces(pieces, info, maxSize);
                 if (pieces.empty()) return;
                 if (pieces.size() > kMaxPiecesPerMotif) pieces.resize(kMaxPiecesPerMotif);
                 auto sig = signature(pieces);
@@ -194,20 +224,39 @@ namespace dm {
             return e >= 0 && e <= 18 ? names[e] : "other";
         }
 
-        // ---- palette: header colours, overridden by colour triggers near the start of the level
+        // ---- palette: each channel's colour where its pieces are. Header colours, then the last colour trigger
+        // before the middle of the channel's pieces (a channel left white at the start and set by a trigger later,
+        // like GRIEF 2's 376, takes the colour its pieces were actually shown in).
         std::vector<ColorChannel> effectivePalette(LevelData const& level) {
             std::map<int, ColorChannel> byChannel;
             for (auto const& c : level.colors) byChannel[c.channel] = c;
-            std::map<int, std::pair<double, LevelObject const*>> earliest;
+            std::map<int, std::vector<double>> usedAt;
+            std::map<int, std::vector<LevelObject const*>> triggers;
             for (auto const& o : level.objects) {
-                if (o.id != 899) continue;
-                int ch = static_cast<int>(num(o.trigger, 23, 0));
-                if (ch <= 0 || o.x > 600) continue;
-                auto it = earliest.find(ch);
-                if (it == earliest.end() || o.x < it->second.first) earliest[ch] = { o.x, &o };
+                if (o.id == 899) {
+                    int ch = static_cast<int>(num(o.trigger, 23, 0));
+                    if (ch > 0) triggers[ch].push_back(&o);
+                    continue;
+                }
+                if (!o.trigger.empty()) continue;
+                if (o.color > 0) usedAt[o.color].push_back(o.x);
+                if (o.detailColor > 0 && o.detailColor != o.color) usedAt[o.detailColor].push_back(o.x);
             }
-            for (auto const& [ch, e] : earliest) {
-                auto const& kv = e.second->trigger;
+            for (auto& [ch, list] : triggers) {
+                std::sort(list.begin(), list.end(), [](auto a, auto b) { return a->x < b->x; });
+                double at = 600; // no pieces: the colour near the start
+                if (auto u = usedAt.find(ch); u != usedAt.end() && !u->second.empty()) {
+                    auto& xs = u->second;
+                    std::nth_element(xs.begin(), xs.begin() + xs.size() / 2, xs.end());
+                    at = std::max(600.0, xs[xs.size() / 2]);
+                }
+                LevelObject const* last = nullptr;
+                for (auto t : list) {
+                    if (t->x > at) break;
+                    last = t;
+                }
+                if (!last) continue;
+                auto const& kv = last->trigger;
                 auto& c = byChannel[ch];
                 c.channel = ch;
                 c.r = static_cast<int>(num(kv, 7, c.r));
@@ -582,6 +631,7 @@ namespace dm {
 
         // Motif banks
         MotifBank topBank, sideBank, bottomBank, cornerBank, cellBank;
+        cellBank.maxSize = kMaxBlockPiece;
         int exposed[4] = { 0, 0, 0, 0 }, corners = 0;
         solids.forEach([&](int cx, int cy) {
             for (int s = 0; s < 4; ++s) {
@@ -665,6 +715,8 @@ namespace dm {
                 auto& pieces = *all[i * n / take];
                 Motif m;
                 m.pieces = pieces;
+                cleanPieces(m.pieces, info, kMaxPatchPiece);
+                if (m.pieces.empty()) continue;
                 if (m.pieces.size() > kMaxPiecesPerMotif) m.pieces.resize(kMaxPiecesPerMotif);
                 bg.motifs.push_back(std::move(m));
             }
