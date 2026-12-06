@@ -830,8 +830,9 @@ namespace dm {
             return 0;
         };
         o.fill = part("fill", true);
-        // The player's own fill pieces (styles/fills.json)
-        if (auto text = readFile(stylesDir() / "fills.json")) {
+        // The player's own fill pieces (styles/fills.json) and glow pieces per part (styles/glows.json)
+        auto readPieces = [&](char const* file, std::map<std::string, MotifPiece>& into) {
+        if (auto text = readFile(stylesDir() / file)) {
             if (auto parsed = matjson::parse(*text); parsed && parsed.unwrap().isObject()) {
                 for (auto const& field : parsed.unwrap()) {
                     auto key = field.getKey();
@@ -840,6 +841,8 @@ namespace dm {
                     p.id = static_cast<int>(field["id"].asInt().unwrapOr(0));
                     if (p.id <= 0) continue;
                     p.rot = field["rotation"].asDouble().unwrapOr(0);
+                    p.u = field["u"].asDouble().unwrapOr(0);
+                    p.v = field["v"].asDouble().unwrapOr(0);
                     p.fx = field["flip_x"].asBool().unwrapOr(false);
                     p.fy = field["flip_y"].asBool().unwrapOr(false);
                     p.sx = field["scale_x"].asDouble().unwrapOr(1);
@@ -851,10 +854,13 @@ namespace dm {
                         p.zOrder = static_cast<int>(field["z_order"].asInt().unwrapOr(0));
                         p.hasZOrder = true;
                     }
-                    o.userFills[*key] = p;
+                    into[*key] = p;
                 }
             }
         }
+        };
+        readPieces("fills.json", o.userFills);
+        readPieces("glows.json", o.userGlows);
         o.seed = static_cast<uint32_t>(intArg(args, "seed", static_cast<int>(std::random_device {}() & 0x7fffffff)));
         o.area = bg;
         o.limit = static_cast<size_t>(std::clamp(intArg(args, "limit", static_cast<int>(kDefaultLimit)), 1, static_cast<int>(kMaxLimit)));
@@ -865,6 +871,7 @@ namespace dm {
         std::set<int> skippedIds;
         std::vector<PlaceSpec> specs;
         std::vector<int> styleOf;
+        std::vector<uint8_t> roles;
         for (size_t i = 0; i < applied.specs.size(); ++i) {
             int id = applied.specs[i].id;
             if (!placeable.contains(id)) placeable[id] = !checkPlaceable(id).has_value();
@@ -874,6 +881,7 @@ namespace dm {
             }
             specs.push_back(applied.specs[i]);
             styleOf.push_back(applied.styleOf[i]);
+            roles.push_back(applied.roleOf[i]);
         }
         if (specs.empty()) {
             return fail("The styles had nothing to put on these blocks (try a higher density, more parts, or other blocks).");
@@ -1035,6 +1043,94 @@ namespace dm {
             }
         }
         if (applied.droppedOutside) extra["details_outside_left_out"] = applied.droppedOutside;
+        if (o.layered && applied.glowsPlaced) {
+            auto g = matjson::Value::object();
+            for (auto const& [part, id] : applied.glowOf) g[part] = fmt::format("{} ({})", id, spriteOf(id));
+            extra["glow_per_part"] = g;
+        }
+
+        // Outlines and details that would be dark on a dark scene (black on black) take the style's brightest colour:
+        // outlines the full accent, details a darker shade of it, so they read in front of the fill.
+        if (o.layered && boolArg(args, "visible_on_dark", true)) {
+            auto manager = editor->m_levelSettings ? editor->m_levelSettings->m_effectManager : nullptr;
+            std::string infoError;
+            auto info = objectInfo(infoError);
+            struct Rgb {
+                int r = 255, g = 255, b = 255;
+                bool blending = false;
+                float opacity = 1;
+            };
+            auto colorOf = [&](int ch) {
+                Rgb c;
+                if (manager) {
+                    if (auto a = manager->getColorAction(ch)) {
+                        c = { a->m_fromColor.r, a->m_fromColor.g, a->m_fromColor.b, a->m_blending, a->m_fromOpacity };
+                    }
+                }
+                return c;
+            };
+            auto channelOf = [&](PlaceSpec const& sp) {
+                if (sp.color) return sp.color;
+                if (info) {
+                    if (auto it = info->find(sp.id); it != info->end() && it->second.defColor > 0) return it->second.defColor;
+                }
+                return 1004;
+            };
+            auto luma = [](Rgb const& c) { return 0.299 * c.r + 0.587 * c.g + 0.114 * c.b; };
+            Rgb const bg = colorOf(1000);
+            bool const darkScene = luma(bg) < 60;
+            int accent = 0;
+            double accentScore = 0;
+            for (auto const& sp : specs) {
+                int ch = channelOf(sp);
+                if (ch < 1 || ch > 999) continue;
+                auto c = colorOf(ch);
+                double score = std::max({ c.r, c.g, c.b }) * c.opacity;
+                if (score > accentScore + 1) {
+                    accentScore = score;
+                    accent = ch;
+                }
+            }
+            if (darkScene && accent && accentScore >= 100) {
+                Rgb const a = colorOf(accent);
+                int dimChannel = 0;
+                int outlines = 0, details = 0;
+                for (size_t i = 0; i < specs.size(); ++i) {
+                    if (roles[i] != 1) continue;
+                    int const kind = o.pieceKind(specs[i].id);
+                    if (kind == 2) continue;
+                    auto c = colorOf(channelOf(specs[i]));
+                    if (luma(c) * c.opacity >= 60 && !c.blending) continue;
+                    if (c.blending && std::max({ c.r, c.g, c.b }) * c.opacity >= 100) continue; // a visible additive colour
+                    if (kind == 1) {
+                        specs[i].color = accent;
+                        outlines++;
+                    } else {
+                        if (!dimChannel) {
+                            auto used = usedChannels(editor);
+                            for (auto const& sp : specs) used.insert(sp.color);
+                            for (int ch = 1; ch <= 999 && !dimChannel; ++ch) {
+                                if (!used.contains(ch)) dimChannel = ch;
+                            }
+                            if (!dimChannel) break;
+                            setChannelColor(editor, dimChannel,
+                                { static_cast<GLubyte>(a.r * 0.6), static_cast<GLubyte>(a.g * 0.6), static_cast<GLubyte>(a.b * 0.6) }, false, 1.0f);
+                        }
+                        specs[i].color = dimChannel;
+                        details++;
+                    }
+                }
+                if (outlines || details) {
+                    auto v = matjson::Value::object();
+                    v["accent_channel"] = accent;
+                    v["accent"] = hexColor(a.r, a.g, a.b);
+                    v["outlines_recoloured"] = outlines;
+                    if (dimChannel) v["detail_channel"] = dimChannel;
+                    v["details_recoloured"] = details;
+                    extra["visible_on_dark"] = v;
+                }
+            }
+        }
         auto result = placeBatch(editor, std::move(specs), "styled decoration", extra);
         return result;
     }

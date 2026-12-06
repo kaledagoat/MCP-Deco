@@ -287,6 +287,7 @@ namespace dm {
               "object_color": {"type": "boolean", "description": "With scene_colors: also the Object colour (1004), the default colour of blocks and spikes, so the level's blocks take the style's colour (hell: black). Recolours every object on 1004 (default false)."},
               "layered": {"type": "boolean", "description": "Fill (B1), then outlines (default layer), details (T1), glow (T2); outlines and details only inside the structure (default true)."},
               "hide_blocks": {"type": "boolean", "description": "Hide the decorated blocks (still solid) so only the decoration shows (default true; set_hidden shows them again)."},
+              "visible_on_dark": {"type": "boolean", "description": "Layered: outlines and details that would be dark on a dark scene take the style's brightest colour (details a darker shade). Default true."},
               "scene_colors": {"type": "boolean", "description": "Also set the level's background, ground, middleground and line colours to the style's, so the deco is seen the way its creator lit it (default false; the old colours are in the answer)."},
               "consistent": {"type": "boolean", "description": "One motif per part across the target, every top edge alike, each slope shape alike (default true). false: every edge picks its own."},
               "seed": {"type": "integer", "description": "Random seed; the same seed gives the same result. Default: random (the answer says which)."},

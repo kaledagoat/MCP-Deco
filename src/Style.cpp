@@ -1269,9 +1269,13 @@ namespace dm {
             return it->second;
         };
 
+        // Layered: the motifs' glow is left out here; the glow layer at the end puts one glow per part.
+        bool const glowLayer = o.layered && static_cast<bool>(o.pieceKind);
+        auto isGlow = [&](int id) { return glowLayer && o.pieceKind(id) == 2; };
         int stampRole = 1; // 1 detail, 2 background (set before the background pass)
         auto stamp = [&](Picked const& picked, double ax, double ay, Frame const& f) {
             for (auto const& p : picked.motif->pieces) {
+                if (isGlow(p.id)) continue;
                 if (res.specs.size() >= o.limit) {
                     res.truncated = true;
                     return;
@@ -1471,6 +1475,7 @@ namespace dm {
                 auto m = choose("shape " + a.shape, pool);
                 if (!m) continue;
                 for (auto const& p : m->pieces) {
+                    if (isGlow(p.id)) continue;
                     if (res.specs.size() >= o.limit) {
                         res.truncated = true;
                         break;
@@ -1501,7 +1506,8 @@ namespace dm {
             }
         }
 
-        if (o.background && o.area.valid()) {
+        // Layered deco keeps to the structure: no background patches (only glow may go past its edges).
+        if (o.background && o.area.valid() && !glowLayer) {
             stampRole = 2;
             Pool pool = poolOf(styles, &Style::background, false);
             int px0 = static_cast<int>(std::floor(o.area.minX / kPatch)), px1 = static_cast<int>(std::floor((o.area.maxX - 0.01) / kPatch));
@@ -1523,7 +1529,142 @@ namespace dm {
                 }
             }
         }
-        // Layers: fill, outlines, details, glow - and only glow outside the structure.
+        // Glow layer: one glow piece per kind of part, a different one for each where the styles have several, taken
+        // from the glow the creators put on that part (the most used one), or the player's glows.json.
+        if (glowLayer) {
+            std::set<int> usedGlow;
+            auto glowFor = [&](std::string const& key, std::vector<std::pair<MotifSet const*, int>> const& sets, bool centreAlong)
+                -> std::optional<std::pair<MotifPiece, int>> {
+                if (auto u = o.userGlows.find(key); u != o.userGlows.end()) return std::pair { u->second, 0 };
+                struct Cand {
+                    MotifPiece piece;
+                    int style = 0;
+                    double weight = 0;
+                };
+                std::map<std::string, Cand> cands;
+                for (auto const& [set, style] : sets) {
+                    double total = 0;
+                    for (auto const& m : set->motifs) total += m.count;
+                    if (total <= 0) continue;
+                    for (auto const& m : set->motifs) {
+                        for (auto const& p : m.pieces) {
+                            if (o.pieceKind(p.id) != 2) continue;
+                            MotifPiece q = p;
+                            if (centreAlong) q.u = 0;
+                            char buf[128];
+                            std::snprintf(buf, sizeof buf, "%d|%.0f|%.0f|%.0f|%.1f|%.1f|%d%d", q.id, q.u, q.v, norm360(q.rot), q.sx, q.sy,
+                                q.fx ? 1 : 0, q.fy ? 1 : 0);
+                            std::string const sig = buf;
+                            auto& c = cands[sig];
+                            if (!c.piece.id) {
+                                c.piece = q;
+                                c.style = style;
+                            }
+                            c.weight += m.count / total;
+                        }
+                    }
+                }
+                Cand const* best = nullptr;
+                Cand const* bestNew = nullptr;
+                for (auto const& [_, c] : cands) {
+                    if (!best || c.weight > best->weight) best = &c;
+                    if (!usedGlow.contains(c.piece.id) && (!bestNew || c.weight > bestNew->weight)) bestNew = &c;
+                }
+                if (bestNew) best = bestNew;
+                if (!best) return std::nullopt;
+                usedGlow.insert(best->piece.id);
+                return std::pair { best->piece, best->style };
+            };
+            auto putGlow = [&](MotifPiece const& p, int style, double x, double y, double rot, bool fx, bool fy) {
+                if (res.specs.size() >= o.limit) {
+                    res.truncated = true;
+                    return;
+                }
+                PlaceSpec spec;
+                spec.id = p.id;
+                spec.x = x;
+                spec.y = y;
+                spec.rotation = norm360(rot);
+                spec.scaleX = p.sx;
+                spec.scaleY = p.sy;
+                spec.flipX = fx;
+                spec.flipY = fy;
+                spec.color = p.color;
+                spec.detailColor = p.detail;
+                spec.noTouch = p.noTouch;
+                res.specs.push_back(std::move(spec));
+                res.styleOf.push_back(style);
+                res.roleOf.push_back(3);
+                res.glowsPlaced++;
+            };
+            auto setsOf = [&](MotifSet Style::*part) {
+                std::vector<std::pair<MotifSet const*, int>> v;
+                for (int i = 0; i < static_cast<int>(styles.size()); ++i) v.push_back({ &(styles[i]->*part), i });
+                return v;
+            };
+            if (o.edges) {
+                char const* keys[3] = { "top", "side", "bottom" };
+                MotifSet Style::*parts[3] = { &Style::top, &Style::side, &Style::bottom };
+                std::optional<std::pair<MotifPiece, int>> g[3];
+                for (int k = 0; k < 3; ++k) {
+                    g[k] = glowFor(keys[k], setsOf(parts[k]), true);
+                    if (g[k]) res.glowOf[keys[k]] = g[k]->first.id;
+                }
+                for (int s = 0; s < 4; ++s) {
+                    auto const& gl = g[s == 0 ? 0 : s == 2 ? 2 : 1];
+                    if (!gl) continue;
+                    auto const& f = kFrames[s];
+                    int const nx = static_cast<int>(f.nx), ny = static_cast<int>(f.ny);
+                    auto const& p = gl->first;
+                    for (auto const& [cx, cy] : cells) {
+                        if (solids.has(cx + nx, cy + ny)) continue;
+                        double ax = centerOf(cx) + nx * kHalf, ay = centerOf(cy) + ny * kHalf;
+                        putGlow(p, gl->second, ax + p.u * f.tx + p.v * f.nx, ay + p.u * f.ty + p.v * f.ny, f.base + p.rot, p.fx, p.fy);
+                    }
+                }
+            }
+            if (o.corners) {
+                if (auto gl = glowFor("corner", setsOf(&Style::corner), false)) {
+                    res.glowOf["corner"] = gl->first.id;
+                    auto const& p = gl->first;
+                    for (auto const& [cx, cy] : cells) {
+                        for (int c = 0; c < 4; ++c) {
+                            int ex = kCornerDir[c][0], ey = kCornerDir[c][1];
+                            if (solids.has(cx + ex, cy) || solids.has(cx, cy + ey) || solids.has(cx + ex, cy + ey)) continue;
+                            auto const& f = kFrames[c];
+                            double ax = centerOf(cx) + ex * kHalf, ay = centerOf(cy) + ey * kHalf;
+                            putGlow(p, gl->second, ax + p.u * f.tx + p.v * f.nx, ay + p.u * f.ty + p.v * f.ny, f.base + p.rot, p.fx, p.fy);
+                        }
+                    }
+                }
+            }
+            if (o.shapes) {
+                std::map<std::string, std::optional<std::pair<MotifPiece, int>>> perShape;
+                for (auto const& a : anchors) {
+                    if (detailOfBlocks(a, solids)) continue;
+                    auto it = perShape.find(a.shape);
+                    if (it == perShape.end()) {
+                        std::vector<std::pair<MotifSet const*, int>> sets;
+                        for (int i = 0; i < static_cast<int>(styles.size()); ++i) {
+                            if (auto f = styles[i]->shapes.find(a.shape); f != styles[i]->shapes.end()) sets.push_back({ &f->second, i });
+                        }
+                        it = perShape.emplace(a.shape, glowFor(a.shape, sets, false)).first;
+                        if (it->second) res.glowOf[a.shape] = it->second->first.id;
+                    }
+                    if (!it->second) continue;
+                    auto const& p = it->second->first;
+                    double x, y;
+                    toWorld(a, p.u, p.v, x, y);
+                    double rot = p.rot;
+                    bool fx = p.fx, fy = p.fy;
+                    throughFlips(a, rot, fx, fy);
+                    putGlow(p, it->second->second, x, y, a.rot + rot, fx, fy);
+                }
+            }
+        }
+
+        // Layers: fill, outlines, details, glow - and only glow outside the structure. Outlines and details sit on
+        // the grid: positions on o.snapStep, rotations on 90 degrees.
         if (o.layered && o.pieceKind) {
             auto inside = [&](double x, double y) {
                 if (solids.has(cellOf(x), cellOf(y))) return true;
@@ -1549,8 +1690,16 @@ namespace dm {
                     spec.zOrder = 0;
                     spec.hasZOrder = true;
                 }
+                else if (role == 3) {
+                    spec.zLayer = t2;
+                }
                 else if (role == 1) {
                     int const kind = o.pieceKind(spec.id);
+                    if (kind != 2 && o.snapStep > 0) {
+                        spec.x = std::round(spec.x / o.snapStep) * o.snapStep;
+                        spec.y = std::round(spec.y / o.snapStep) * o.snapStep;
+                        spec.rotation = norm360(std::round(spec.rotation / 90.0) * 90.0);
+                    }
                     if (kind != 2 && !inside(spec.x, spec.y)) {
                         res.droppedOutside++;
                         continue;
