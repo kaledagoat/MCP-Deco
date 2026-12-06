@@ -57,6 +57,22 @@ namespace dm {
         }
 
 
+        // customSetup on an object outside a level: a few object classes expect a running level there. A fault is
+        // caught (SEH, no C++ objects in this frame) and the object is left out rather than crashing the game.
+        bool safeCustomSetup(GameObject* obj) {
+#ifdef GEODE_IS_WINDOWS
+            __try {
+                obj->customSetup();
+                return true;
+            } __except (1 /* EXCEPTION_EXECUTE_HANDLER */) {
+                return false;
+            }
+#else
+            obj->customSetup();
+            return true;
+#endif
+        }
+
         // Every object the game has, with its sprite name, kind and size. Built once, the first time it's needed.
         std::vector<CatalogEntry> const& catalog() {
             static std::vector<CatalogEntry> entries;
@@ -69,7 +85,18 @@ namespace dm {
                 if (!obj) continue;
                 // createWithKey leaves m_objectType at its default (Solid); customSetup is where the game gives each
                 // object its real type (deco, hazard, ...), as it does for objects placed in a level.
-                obj->customSetup();
+                // Effect objects (orbs, pads, portals, collectibles, triggers) are gameplay, and their customSetup
+                // needs a running level (it crashed here outside one), so skip it for them.
+                if (typeinfo_cast<EffectGameObject*>(obj)) {
+                    auto size = obj->getContentSize();
+                    entries.push_back({ id, frame, "other", size.width, size.height });
+                    continue;
+                }
+                if (!safeCustomSetup(obj)) {
+                    auto size = obj->getContentSize();
+                    entries.push_back({ id, frame, "other", size.width, size.height });
+                    continue;
+                }
                 auto size = obj->getContentSize();
                 entries.push_back({ id, frame, kindOf(obj), size.width, size.height });
             }
