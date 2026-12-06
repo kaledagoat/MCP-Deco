@@ -380,6 +380,9 @@ namespace dm {
                 a.fy = get(5) == "1";
                 a.hw = w / 2;
                 a.hh = h / 2;
+                a.id = obj->m_objectID;
+                a.sx = sx;
+                a.sy = sy;
                 anchors.push_back(std::move(a));
             }
         }

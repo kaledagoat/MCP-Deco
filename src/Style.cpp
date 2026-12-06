@@ -1426,6 +1426,22 @@ namespace dm {
                 if (glowLayer && isFeature(a)) {
                     res.roleOf.back() = 8;
                     res.features++;
+                    // The eye's outline: a no-touch copy of the player's own eye object, coloured to stand out.
+                    if (a.id > 0 && res.specs.size() < o.limit) {
+                        PlaceSpec c;
+                        c.id = a.id;
+                        c.x = a.x;
+                        c.y = a.y;
+                        c.rotation = a.rot;
+                        c.flipX = a.fx;
+                        c.flipY = a.fy;
+                        c.scaleX = a.sx;
+                        c.scaleY = a.sy;
+                        c.noTouch = true;
+                        res.specs.push_back(c);
+                        res.styleOf.push_back(fs);
+                        res.roleOf.push_back(10);
+                    }
                 }
             }
         }
@@ -1840,7 +1856,7 @@ namespace dm {
                         spec.hasZOrder = true;
                     }
                 }
-                else if (role == 7) {
+                else if (role == 7 || role == 10) {
                     spec.zLayer = t1;
                 }
                 else if (role == 8) {

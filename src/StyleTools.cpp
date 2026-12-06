@@ -1332,6 +1332,8 @@ namespace dm {
                     copyOf(glow, true, op("glow", 1.0), "glow (additive)");
                     copyOf(beam, false, op("beams", 0.18), "beams");
                     copyOf(ring, false, op("ring_light", 0.15), "bevel light edge");
+                    int const eyeOutline = freeChannel();
+                    if (eyeOutline) copyOf(eyeOutline, false, op("eye_outline", 0.9), "eye outline");
                     int fillChannel = 0;
                     for (size_t i = 0; i < specs.size() && !fillChannel; ++i) {
                         if (roles[i] == 0) fillChannel = channelOf(specs[i]);
@@ -1348,6 +1350,7 @@ namespace dm {
                         case 7: sp.color = detail; break;
                         case 8: sp.color = fillChannel; break; // eyes: dark, lit by their glows
                         case 9: sp.color = hot; break;
+                        case 10: sp.color = eyeOutline; break;
                         default: break;
                         }
                     }
@@ -1520,13 +1523,13 @@ namespace dm {
             if (structBox) structJson["bounds"] = fmt::format("x {:.0f}-{:.0f}, y {:.0f}-{:.0f}", structBox->minX, structBox->maxX, structBox->minY, structBox->maxY);
             out["structure"] = structJson;
             // Layers, bottom to top, with the pieces each uses.
-            char const* roleName[10] = { "1 fill", "2 details/outlines", "background", "4 glow", "1b bevel light edge", "1c bevel dark panel", "0 beams (B2)",
-                "3 spikes", "1d eyes (dark)", "4b hot glow core" };
+            char const* roleName[11] = { "1 fill", "2 details/outlines", "background", "4 glow", "1b bevel light edge", "1c bevel dark panel", "0 beams (B2)",
+                "3 spikes", "1d eyes (dark)", "4b hot glow core", "3b eye outline" };
             std::map<std::string, std::map<std::string, int>> layers;
             for (size_t i = 0; i < specs.size(); ++i) {
                 auto const& sp = specs[i];
                 std::string const piece = fmt::format("{} {} ch{}{}", sp.id, spriteOf(sp.id), sp.color, sp.zLayer ? fmt::format(" {}", zLayerName(sp.zLayer)) : "");
-                layers[roleName[std::min<int>(roles[i], 9)]][piece]++;
+                layers[roleName[std::min<int>(roles[i], 10)]][piece]++;
             }
             auto layersJson = matjson::Value::object();
             for (auto const& [name, pieces] : layers) {
@@ -1559,7 +1562,7 @@ namespace dm {
             for (auto const& [ch, c] : planned) {
                 if (!c.copyOf) continue;
                 char const* key = c.role == "outlines" ? "outlines" : c.role == "details + spikes" ? "details" : c.role == "glow (additive)" ? "glow"
-                    : c.role == "beams" ? "beams" : c.role == "bevel light edge" ? "ring_light" : nullptr;
+                    : c.role == "beams" ? "beams" : c.role == "bevel light edge" ? "ring_light" : c.role == "eye outline" ? "eye_outline" : nullptr;
                 if (key) ec[key] = std::round(c.opacity * 100) / 100;
             }
             editable["colors"] = ec;

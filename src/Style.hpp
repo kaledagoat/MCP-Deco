@@ -39,6 +39,8 @@ namespace dm {
         double rot = 0;         // degrees clockwise
         bool fx = false, fy = false;
         double hw = 15, hh = 15; // half size (unrotated, scaled)
+        int id = 0;             // the object (to copy a feature's own outline)
+        double sx = 1, sy = 1;
     };
     // Whole blocks go on the 30-unit grid; everything else is a shape anchor.
     bool isGridBlock(bool slope, double w, double h);
@@ -163,7 +165,8 @@ namespace dm {
         std::vector<int> styleOf; // for each spec, which of the given styles it came from
         std::vector<uint8_t> roleOf; // for each spec: 0 fill, 1 detail (edges, corners, slopes, on blocks), 2 background, 3 glow,
                                  // 4 inset ring (light), 5 inset ring (dark), 6 beam, 7 the structure's spike (deco copy),
-                                 // 8 a feature's fill (a shape inside the body: eyes), 9 hot glow (yellow-white core)
+                                 // 8 a feature's fill (a shape inside the body: eyes), 9 hot glow (yellow-white core),
+                                 // 10 a feature's outline (a copy of the player's own eye object)
         int droppedOutside = 0;      // details left out because they sat outside the structure
         int glowsPlaced = 0, ringsPlaced = 0, beamsPlaced = 0, spikesCopied = 0, features = 0;
         bool mirrored = false;
