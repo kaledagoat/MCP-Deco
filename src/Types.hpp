@@ -31,6 +31,7 @@ namespace dm {
         bool noTouch = false; // solids/hazards used as decoration: no collision
         std::vector<int> groups;
         int editorLayer = -1; // -1: the editor's current layer
+        std::vector<std::pair<int, std::string>> keys; // more object keys (trigger settings)
     };
 
     // "B5".."B1", "T1".."T4", "default" -> the game's z layer value (0 = default); false if unknown.

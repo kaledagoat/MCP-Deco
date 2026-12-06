@@ -739,7 +739,44 @@ namespace dm {
         return ok(out);
     }
 
-    ToolResult decorateWithStyleTool(matjson::Value const& args) {
+    namespace {
+        struct PlannedColor {
+            int r = 255, g = 255, b = 255;
+            bool blending = false;
+            float opacity = 1;
+            int copyOf = 0;
+            std::string role;
+        };
+        cocos2d::ccColor3B hexToColor(std::string h, cocos2d::ccColor3B def) {
+            if (!h.empty() && h[0] == '#') h = h.substr(1);
+            if (h.size() != 6) return def;
+            auto v = std::strtoul(h.c_str(), nullptr, 16);
+            return { static_cast<GLubyte>((v >> 16) & 255), static_cast<GLubyte>((v >> 8) & 255), static_cast<GLubyte>(v & 255) };
+        }
+        ToolResult decorateImpl(matjson::Value const& args, bool plan);
+    }
+
+    ToolResult decorateWithStyleTool(matjson::Value const& args) { return decorateImpl(args, false); }
+    ToolResult planDecoTool(matjson::Value const& args) { return decorateImpl(args, true); }
+
+    namespace {
+    ToolResult decorateImpl(matjson::Value const& args, bool plan) {
+        auto const brief = args["brief"].isObject() ? args["brief"] : matjson::Value::object();
+        // Every colour this run sets: applied at once, or (plan) only written into the brief.
+        std::map<int, PlannedColor> planned;
+        auto setColor = [&](LevelEditorLayer* ed, int ch, cocos2d::ccColor3B c, bool blending, float opacity, int copyOf = 0, std::string role = "") {
+            planned[ch] = { c.r, c.g, c.b, blending, opacity, copyOf, role };
+            if (plan) return;
+            setChannelColor(ed, ch, c, blending, opacity);
+            if (!copyOf) return;
+            for (auto m : { ed->m_levelSettings ? ed->m_levelSettings->m_effectManager : nullptr, ed->m_effectManager }) {
+                if (!m) continue;
+                if (auto act = m->getColorAction(ch)) {
+                    act->m_copyID = copyOf;
+                    if (m == ed->m_effectManager) m->colorActionChanged(act);
+                }
+            }
+        };
         auto const t0 = std::chrono::steady_clock::now();
         auto msSince = [t0] { return static_cast<int>(std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count()); };
         auto timings = matjson::Value::object();
@@ -944,6 +981,24 @@ namespace dm {
                 o.userGlows[*key] = stack; // an empty list turns that part's glow off
             }
         }
+        // The brief's glows (same format as glows.json) win over the file.
+        if (brief["glows"].isObject()) {
+            for (auto const& field : brief["glows"]) {
+                auto key = field.getKey();
+                if (!key || key->starts_with("_")) continue;
+                std::vector<MotifPiece> stack;
+                if (field.isObject()) {
+                    if (auto p = pieceOf(field); p.id > 0) stack.push_back(p);
+                } else if (field.isArray()) {
+                    for (auto const& item : field) {
+                        if (item.isObject()) {
+                            if (auto p = pieceOf(item); p.id > 0) stack.push_back(p);
+                        }
+                    }
+                }
+                o.userGlows[*key] = stack;
+            }
+        }
         o.mirror = boolArg(args, "mirror", true);
         o.spikes = spikes;
         o.beams = part("beams", true);
@@ -1064,7 +1119,7 @@ namespace dm {
                             if (!taken.contains(ch)) target = ch;
                         }
                         if (!target) return fail("Every colour channel 1-999 is already used in this level.");
-                        setChannelColor(editor, target, { static_cast<GLubyte>(color.r), static_cast<GLubyte>(color.g), static_cast<GLubyte>(color.b) },
+                        setColor(editor, target, { static_cast<GLubyte>(color.r), static_cast<GLubyte>(color.g), static_cast<GLubyte>(color.b) },
                             color.blending, static_cast<float>(color.opacity));
                         taken.insert(target);
                         existing[target] = color;
@@ -1086,7 +1141,7 @@ namespace dm {
                 if (auto it = mapping.find({ styleOf[i], specs[i].color }); it != mapping.end()) specs[i].color = it->second;
                 if (auto it = mapping.find({ styleOf[i], specs[i].detailColor }); it != mapping.end()) specs[i].detailColor = it->second;
             }
-            if (editor->m_objects) editor->updateObjectColors(editor->m_objects);
+            if (!plan && editor->m_objects) editor->updateObjectColors(editor->m_objects);
         } else if (palette != "keep") {
             return fail("palette must be import, keep or none");
         }
@@ -1141,7 +1196,7 @@ namespace dm {
                         if (old->m_blending) e["was_blending"] = true;
                     }
                 }
-                setChannelColor(editor, ch, { static_cast<GLubyte>(color.r), static_cast<GLubyte>(color.g), static_cast<GLubyte>(color.b) },
+                setColor(editor, ch, { static_cast<GLubyte>(color.r), static_cast<GLubyte>(color.g), static_cast<GLubyte>(color.b) },
                     color.blending, static_cast<float>(color.opacity));
                 e["now"] = hexColor(color.r, color.g, color.b);
                 if (color.blending) e["blending"] = true;
@@ -1158,7 +1213,7 @@ namespace dm {
             auto hiddenUids = matjson::Value::array();
             for (auto obj : structure) {
                 if (obj->m_isHide) continue;
-                obj->m_isHide = true;
+                if (!plan) obj->m_isHide = true;
                 hiddenUids.push(obj->m_uniqueID);
             }
             if (hiddenUids.size()) {
@@ -1179,6 +1234,7 @@ namespace dm {
             extra["glow_per_part"] = g;
         }
 
+        int familyBase = 0, familyHot = 0;
         // Outlines and details that would be dark on a dark scene (black on black) take the style's brightest colour:
         // outlines the full accent, details a darker shade of it, so they read in front of the fill.
         if (o.layered && boolArg(args, "visible_on_dark", true)) {
@@ -1192,6 +1248,9 @@ namespace dm {
             };
             auto colorOf = [&](int ch) {
                 Rgb c;
+                if (auto pl = planned.find(ch); pl != planned.end()) {
+                    return Rgb { pl->second.r, pl->second.g, pl->second.b, pl->second.blending, pl->second.opacity };
+                }
                 if (manager) {
                     if (auto a = manager->getColorAction(ch)) {
                         c = { a->m_fromColor.r, a->m_fromColor.g, a->m_fromColor.b, a->m_blending, a->m_fromOpacity };
@@ -1250,29 +1309,26 @@ namespace dm {
                     a.g = a.g * 255 / top;
                     a.b = a.b * 255 / top;
                 }
-                cocos2d::ccColor3B const rgb { static_cast<GLubyte>(a.r), static_cast<GLubyte>(a.g), static_cast<GLubyte>(a.b) };
+                auto const bc = brief["colors"];
+                cocos2d::ccColor3B const rgb = hexToColor(bc["base"].asString().unwrapOr(""),
+                    { static_cast<GLubyte>(a.r), static_cast<GLubyte>(a.g), static_cast<GLubyte>(a.b) });
+                cocos2d::ccColor3B const hotRgb = hexToColor(bc["hot"].asString().unwrapOr(""), { 255, 236, 170 });
+                auto op = [&](char const* key, double def) { return static_cast<float>(std::clamp(bc[key].asDouble().unwrapOr(def), 0.0, 1.0)); };
                 int const base = freeChannel();
-                auto copyOf = [&](int ch, bool blending, float opacity) {
-                    setChannelColor(editor, ch, rgb, blending, opacity);
-                    for (auto m : { editor->m_levelSettings ? editor->m_levelSettings->m_effectManager : nullptr, editor->m_effectManager }) {
-                        if (!m) continue;
-                        if (auto act = m->getColorAction(ch)) {
-                            act->m_copyID = base;
-                            if (m == editor->m_effectManager) m->colorActionChanged(act);
-                        }
-                    }
-                };
+                familyBase = base;
+                auto copyOf = [&](int ch, bool blending, float opacity, char const* role) { setColor(editor, ch, rgb, blending, opacity, base, role); };
                 int outline = 0, detail = 0, glow = 0, beam = 0, ring = 0, hot = 0;
                 if (base && (outline = freeChannel()) && (detail = freeChannel()) && (glow = freeChannel()) && (beam = freeChannel()) &&
                     (ring = freeChannel()) && (hot = freeChannel())) {
                     // The hot core of a glow (eyes): yellow fading to white, additive, on top of the coloured glow.
-                    setChannelColor(editor, hot, cocos2d::ccColor3B { 255, 236, 170 }, true, 1.0f);
-                    setChannelColor(editor, base, rgb, false, 1.0f);
-                    copyOf(outline, false, 0.4f);
-                    copyOf(detail, false, 0.65f);
-                    copyOf(glow, true, 1.0f);
-                    copyOf(beam, false, 0.18f);
-                    copyOf(ring, false, 0.15f);
+                    familyHot = hot;
+                    setColor(editor, hot, hotRgb, true, 1.0f, 0, "hot core (eyes)");
+                    setColor(editor, base, rgb, false, 1.0f, 0, "base: pulse this to recolour everything");
+                    copyOf(outline, false, op("outlines", 0.4), "outlines");
+                    copyOf(detail, false, op("details", 0.65), "details + spikes");
+                    copyOf(glow, true, op("glow", 1.0), "glow (additive)");
+                    copyOf(beam, false, op("beams", 0.18), "beams");
+                    copyOf(ring, false, op("ring_light", 0.15), "bevel light edge");
                     int fillChannel = 0;
                     for (size_t i = 0; i < specs.size() && !fillChannel; ++i) {
                         if (roles[i] == 0) fillChannel = channelOf(specs[i]);
@@ -1328,7 +1384,7 @@ namespace dm {
                                 if (!used.contains(ch)) dimChannel = ch;
                             }
                             if (!dimChannel) break;
-                            setChannelColor(editor, dimChannel,
+                            setColor(editor, dimChannel,
                                 { static_cast<GLubyte>(a.r * 0.6), static_cast<GLubyte>(a.g * 0.6), static_cast<GLubyte>(a.b * 0.6) }, false, 1.0f);
                         }
                         specs[i].color = dimChannel;
@@ -1347,8 +1403,184 @@ namespace dm {
             }
         }
         timings["coloured"] = msSince();
+
+        // ---- pulses: pulse triggers on the colour family (the base channel recolours the whole piece), with the
+        // styles' creators' timings and spacing, along the stretch where the player sees the piece. The brief's
+        // pulses (a list, or false) win.
+        auto pulsesOut = matjson::Value::array();
+        std::vector<PlaceSpec> triggers;
+        auto structBox = boundsOf(objs);
+        if (!(brief.contains("pulses") && brief["pulses"].isBool() && !brief["pulses"].asBool().unwrapOr(true)) &&
+            boolArg(args, "pulses", true) && structBox) {
+            std::vector<matjson::Value> list;
+            if (brief["pulses"].isArray()) {
+                for (auto const& pl : brief["pulses"]) list.push_back(pl);
+            } else if (familyBase) {
+                // Defaults from the styles' habits.
+                std::string fades = "0/0.05/0.2";
+                std::string color;
+                int every = 120;
+                auto const baseHex = planned.contains(familyBase)
+                    ? hexColor(planned[familyBase].r, planned[familyBase].g, planned[familyBase].b) : std::string();
+                for (auto st : styles) {
+                    auto const& pu = st->animation["pulse"];
+                    if (!pu.isObject()) continue;
+                    if (auto f = pu["fade_in_hold_fade_out"]; f.isArray() && f.size()) fades = f[0][0].asString().unwrapOr(fades);
+                    if (auto c = pu["colors"]; c.isArray()) {
+                        for (auto const& e : c) {
+                            auto hx = e[0].asString().unwrapOr("");
+                            if (hx.empty() || hx == "#000000" || lower(hx) == lower(baseHex)) continue;
+                            color = hx;
+                            break;
+                        }
+                    }
+                    if (auto sp = pu["spacing_units"]; sp.isArray() && sp.size()) every = std::clamp(static_cast<int>(sp[0][0].asInt().unwrapOr(120)), 30, 600);
+                    break;
+                }
+                if (color.empty()) color = "#FFFFFF";
+                double fi = 0, ho = 0.05, fo = 0.2;
+                std::sscanf(fades.c_str(), "%lf/%lf/%lf", &fi, &ho, &fo);
+                if (fi + ho + fo < 0.05) fo = 0.2;
+                auto beat = matjson::Value::object();
+                beat["name"] = "beat";
+                beat["target"] = "base";
+                beat["color"] = color;
+                beat["fade_in"] = fi;
+                beat["hold"] = ho;
+                beat["fade_out"] = fo;
+                beat["from_x"] = std::floor(structBox->minX - 600);
+                beat["to_x"] = std::ceil(structBox->maxX);
+                beat["every"] = every;
+                list.push_back(beat);
+                if (familyHot) {
+                    auto eyes = matjson::Value::object();
+                    eyes["name"] = "eyes flicker";
+                    eyes["target"] = "hot";
+                    eyes["color"] = "#FFFFFF";
+                    eyes["fade_in"] = 0;
+                    eyes["hold"] = 0.05;
+                    eyes["fade_out"] = 0.25;
+                    eyes["from_x"] = std::floor(structBox->minX - 600 + every / 2.0);
+                    eyes["to_x"] = std::ceil(structBox->maxX);
+                    eyes["every"] = every * 2;
+                    list.push_back(eyes);
+                }
+            }
+            for (auto const& pl : list) {
+                int ch = 0;
+                if (pl["target"].isString()) {
+                    auto t = pl["target"].asString().unwrapOr("");
+                    ch = t == "base" ? familyBase : t == "hot" ? familyHot : std::atoi(t.c_str());
+                } else {
+                    ch = static_cast<int>(pl["target"].asInt().unwrapOr(0));
+                }
+                if (ch <= 0) continue;
+                auto c = hexToColor(pl["color"].asString().unwrapOr("#FFFFFF"), { 255, 255, 255 });
+                double const fi = pl["fade_in"].asDouble().unwrapOr(0), ho = pl["hold"].asDouble().unwrapOr(0.05), fo = pl["fade_out"].asDouble().unwrapOr(0.2);
+                std::vector<double> xs;
+                if (pl["x"].isArray()) {
+                    for (auto const& x : pl["x"]) xs.push_back(x.asDouble().unwrapOr(0));
+                } else {
+                    double const from = pl["from_x"].asDouble().unwrapOr(structBox->minX - 600), to = pl["to_x"].asDouble().unwrapOr(structBox->maxX);
+                    double const every = std::max(15.0, pl["every"].asDouble().unwrapOr(120));
+                    for (double x = from; x <= to && xs.size() < 400; x += every) xs.push_back(x);
+                }
+                for (double x : xs) {
+                    PlaceSpec t;
+                    t.id = 1006;
+                    t.x = x;
+                    t.y = structBox->maxY + 60;
+                    t.keys = { { 51, std::to_string(ch) }, { 52, "0" }, { 48, "0" }, { 7, std::to_string(c.r) }, { 8, std::to_string(c.g) },
+                        { 9, std::to_string(c.b) }, { 45, fmt::format("{}", fi) }, { 46, fmt::format("{}", ho) }, { 47, fmt::format("{}", fo) },
+                        { 36, "1" } };
+                    triggers.push_back(std::move(t));
+                }
+                auto shown = pl;
+                shown["channel"] = ch;
+                shown["triggers"] = static_cast<int>(xs.size());
+                pulsesOut.push(shown);
+            }
+        }
+        if (pulsesOut.size()) extra["pulses"] = pulsesOut;
+
+        // ---- plan only: the brief, nothing placed or changed
+        if (plan) {
+            auto out = matjson::Value::object();
+            out["brief_for"] = target;
+            out["styles"] = names;
+            auto structJson = matjson::Value::object();
+            structJson["block_cells"] = static_cast<int>(solids.size());
+            structJson["shapes"] = static_cast<int>(anchors.size());
+            structJson["features_eyes"] = applied.features;
+            structJson["spikes"] = static_cast<int>(spikes.size());
+            if (applied.mirrored) structJson["mirror_axis_x"] = applied.mirrorAxis;
+            if (structBox) structJson["bounds"] = fmt::format("x {:.0f}-{:.0f}, y {:.0f}-{:.0f}", structBox->minX, structBox->maxX, structBox->minY, structBox->maxY);
+            out["structure"] = structJson;
+            // Layers, bottom to top, with the pieces each uses.
+            char const* roleName[10] = { "1 fill", "2 details/outlines", "background", "4 glow", "1b bevel light edge", "1c bevel dark panel", "0 beams (B2)",
+                "3 spikes", "1d eyes (dark)", "4b hot glow core" };
+            std::map<std::string, std::map<std::string, int>> layers;
+            for (size_t i = 0; i < specs.size(); ++i) {
+                auto const& sp = specs[i];
+                std::string const piece = fmt::format("{} {} ch{}{}", sp.id, spriteOf(sp.id), sp.color, sp.zLayer ? fmt::format(" {}", zLayerName(sp.zLayer)) : "");
+                layers[roleName[std::min<int>(roles[i], 9)]][piece]++;
+            }
+            auto layersJson = matjson::Value::object();
+            for (auto const& [name, pieces] : layers) {
+                auto pj = matjson::Value::object();
+                for (auto const& [piece, n] : pieces) pj[piece] = n;
+                layersJson[name] = pj;
+            }
+            out["layers"] = layersJson;
+            auto colorsJson = matjson::Value::array();
+            for (auto const& [ch, c] : planned) {
+                auto cj = matjson::Value::object();
+                cj["channel"] = ch;
+                cj["color"] = hexColor(c.r, c.g, c.b);
+                if (c.blending) cj["blending"] = true;
+                if (c.opacity < 0.999f) cj["opacity"] = std::round(c.opacity * 100) / 100;
+                if (c.copyOf) cj["copies"] = c.copyOf;
+                if (!c.role.empty()) cj["role"] = c.role;
+                colorsJson.push(cj);
+            }
+            out["colors"] = colorsJson;
+            auto glowsJson = matjson::Value::object();
+            for (auto const& [part, id] : applied.glowOf) glowsJson[part] = fmt::format("{} {}", id, spriteOf(id));
+            out["glow_per_part"] = glowsJson;
+            out["pulses"] = pulsesOut;
+            // What to send back (edited) as `brief` to decorate_with_style.
+            auto editable = matjson::Value::object();
+            auto ec = matjson::Value::object();
+            if (familyBase && planned.contains(familyBase)) ec["base"] = hexColor(planned[familyBase].r, planned[familyBase].g, planned[familyBase].b);
+            if (familyHot && planned.contains(familyHot)) ec["hot"] = hexColor(planned[familyHot].r, planned[familyHot].g, planned[familyHot].b);
+            for (auto const& [ch, c] : planned) {
+                if (!c.copyOf) continue;
+                char const* key = c.role == "outlines" ? "outlines" : c.role == "details + spikes" ? "details" : c.role == "glow (additive)" ? "glow"
+                    : c.role == "beams" ? "beams" : c.role == "bevel light edge" ? "ring_light" : nullptr;
+                if (key) ec[key] = std::round(c.opacity * 100) / 100;
+            }
+            editable["colors"] = ec;
+            editable["pulses"] = pulsesOut;
+            out["editable_brief"] = editable;
+            out["counts"] = fmt::format("{} pieces + {} pulse triggers", specs.size(), triggers.size());
+            out["next"] = "Show this brief to the player, change what they ask for in editable_brief, then call decorate_with_style with the "
+                          "same arguments plus brief = the edited editable_brief (glows can go in brief.glows, same format as glows.json).";
+            return ok(out);
+        }
+
         extra["timings_ms"] = timings;
         auto result = placeBatch(editor, std::move(specs), "styled decoration", extra);
+        if (!triggers.empty() && !result.isError) {
+            size_t const n = triggers.size();
+            auto tr = placeBatch(editor, std::move(triggers), "pulse triggers", matjson::Value::object());
+            if (auto parsed = matjson::parse(result.text); parsed) {
+                auto j = parsed.unwrap();
+                j["pulse_triggers"] = tr.isError ? matjson::Value(fmt::format("failed: {}", tr.text)) : matjson::Value(static_cast<int>(n));
+                j["note"] = "Two undo steps: the pulse triggers, then the deco. The pulse triggers are selected.";
+                result.text = j.dump();
+            }
+        }
         return result;
     }
+    } // namespace
 }

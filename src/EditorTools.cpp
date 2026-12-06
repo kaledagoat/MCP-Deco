@@ -911,6 +911,7 @@ namespace dm {
             if (name == "undo") return undoTool(args);
             if (name == "get_style") return getStyleTool(args);
             if (name == "decorate_with_style") return decorateWithStyleTool(args);
+            if (name == "plan_deco") return planDecoTool(args);
             if (name == "open_styles_folder") return openStylesFolderTool(args);
             return fail("unknown tool " + name);
         }

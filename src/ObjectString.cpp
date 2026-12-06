@@ -84,6 +84,7 @@ namespace dm {
         }
         if (std::fabs(spec.scaleX - 1.0) > 1e-6) add(kScaleX, formatNumber(spec.scaleX));
         if (std::fabs(spec.scaleY - 1.0) > 1e-6) add(kScaleY, formatNumber(spec.scaleY));
+        for (auto const& [key, value] : spec.keys) add(key, value);
         return out;
     }
 

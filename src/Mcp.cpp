@@ -298,7 +298,46 @@ namespace dm {
               "seed": {"type": "integer", "description": "Random seed; the same seed gives the same result. Default: random (the answer says which)."},
               "limit": {"type": "integer", "description": "Most objects to place (default 2000, at most 4000)."},
               "palette": {"type": "string", "enum": ["import", "keep", "none"], "description": "import (default): bring the styles' colours in; keep: use the styles' channel numbers as they are; none: objects' default colours."},
-              "groups": {"type": "array", "items": {"type": "integer"}, "description": "Group IDs to put every new piece in (to animate them later)."}
+              "groups": {"type": "array", "items": {"type": "integer"}, "description": "Group IDs to put every new piece in (to animate them later)."},
+              "pulses": {"type": "boolean", "description": "Layered: pulse triggers on the colour family (default true): the base channel on the beat, the eyes' hot core flickering, with the styles' creators' timings."},
+              "brief": {"type": "object", "description": "The edited editable_brief from plan_deco: colors {base, hot (hex), outlines, details, glow, beams, ring_light (opacity 0-1)}, glows (glows.json format, per part), pulses (list of {name, target: base|hot|channel, color, fade_in, hold, fade_out, from_x, to_x, every} or {x: [...]}, or false for none)."}
+            }}
+          },
+          {
+            "name": "plan_deco",
+            "title": "Plan a styled decoration (brief)",
+            "description": "Dry run of decorate_with_style with the same arguments: changes nothing, and returns a full brief of what it would do - the structure it sees (blocks, eyes, spikes, symmetry), every layer with its pieces, every colour channel (hex, blending, opacity, which copy which), the glow on each part, and the pulse triggers (channel, colour, fade in/hold/fade out, spacing). Expand a short request into this brief, show it to the player, edit editable_brief as they say, then call decorate_with_style with brief = the edited editable_brief.",
+            "inputSchema": {"type": "object", "properties": {
+              "styles": {"type": "array", "items": {"type": "string"}, "description": "Style names to use."},
+              "tags": {"type": "array", "items": {"type": "string"}, "description": "Use every style with one of these tags (e.g. [\"hell\"])."},
+              "target": {"type": "string", "enum": ["selection", "area", "view"], "description": "Which blocks to decorate (default: the selection if anything is selected, else the area if given, else the view)."},
+              "area": "$AREA",
+              "parts": {"type": "object", "description": "Which parts to decorate.", "properties": {
+                "edges": {"type": "boolean", "description": "Block tops, sides and bottoms (default true)."},
+                "corners": {"type": "boolean", "description": "Outer corners (default true)."},
+                "on_blocks": {"type": "boolean", "description": "Pieces on the blocks' faces (default false)."},
+                "background": {"type": "boolean", "description": "Background pieces in empty space around them (default true)."},
+                "beams": {"type": "boolean", "description": "Layered: thin vertical light lines behind the structure (B2), as tall as it (default true)."},
+                "fill": {"type": "boolean", "description": "First fill every block and slope with the style's fill piece so the structure is one solid mass, then add the details on top (default true)."},
+                "slopes": {"type": "boolean", "description": "Slopes and other solids that aren't whole blocks (half blocks, thin platforms), each with motifs learned around solids of the same shape, turned and flipped to match (default true)."}
+              }},
+              "density": {"type": "number", "description": "How much to decorate: 1 = as much as the creators did, 0.5 = half, up to 3."},
+              "object_color": {"type": "boolean", "description": "With scene_colors: also the Object colour (1004), the default colour of blocks and spikes, so the level's blocks take the style's colour (hell: black). Recolours every object on 1004 (default false)."},
+              "layered": {"type": "boolean", "description": "Fill (B1), then outlines (default layer), details (T1), glow (T2); outlines and details only inside the structure (default true)."},
+              "hide_blocks": {"type": "boolean", "description": "Hide the decorated blocks (still solid) so only the decoration shows (default true; set_hidden shows them again)."},
+              "color_family": {"type": "boolean", "description": "Layered: one base channel in the style's accent colour, with copies of it for outlines, details, glow, beams and ring edges (pulse the base to recolour all). Default true."},
+              "mirror": {"type": "boolean", "description": "Mirror the left half's deco onto the right when the structure is left-right symmetric. Default true."},
+              "inset": {"type": "boolean", "description": "Inset rings: smaller copies of the fill on each block, light and dark in turn (a carved bevel). Default true."},
+              "group": {"type": "boolean", "description": "Put all the deco in one new free group (when no groups are given). Default true."},
+              "visible_on_dark": {"type": "boolean", "description": "Layered: outlines and details that would be dark on a dark scene take the style's brightest colour (details a darker shade). Default true."},
+              "scene_colors": {"type": "boolean", "description": "Also set the level's background, ground, middleground and line colours to the style's, so the deco is seen the way its creator lit it (default false; the old colours are in the answer)."},
+              "consistent": {"type": "boolean", "description": "One motif per part across the target, every top edge alike, each slope shape alike (default true). false: every edge picks its own."},
+              "seed": {"type": "integer", "description": "Random seed; the same seed gives the same result. Default: random (the answer says which)."},
+              "limit": {"type": "integer", "description": "Most objects to place (default 2000, at most 4000)."},
+              "palette": {"type": "string", "enum": ["import", "keep", "none"], "description": "import (default): bring the styles' colours in; keep: use the styles' channel numbers as they are; none: objects' default colours."},
+              "groups": {"type": "array", "items": {"type": "integer"}, "description": "Group IDs to put every new piece in (to animate them later)."},
+              "pulses": {"type": "boolean", "description": "Layered: pulse triggers on the colour family (default true): the base channel on the beat, the eyes' hot core flickering, with the styles' creators' timings."},
+              "brief": {"type": "object", "description": "The edited editable_brief from plan_deco: colors {base, hot (hex), outlines, details, glow, beams, ring_light (opacity 0-1)}, glows (glows.json format, per part), pulses (list of {name, target: base|hot|channel, color, fade_in, hold, fade_out, from_x, to_x, every} or {x: [...]}, or false for none)."}
             }}
           },
           {

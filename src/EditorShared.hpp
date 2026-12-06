@@ -71,5 +71,6 @@ namespace dm {
     ToolResult getStyleTool(matjson::Value const& args);
     ToolResult tagStyleTool(matjson::Value const& args);
     ToolResult decorateWithStyleTool(matjson::Value const& args);
+    ToolResult planDecoTool(matjson::Value const& args);
     ToolResult openStylesFolderTool(matjson::Value const& args);
 }
