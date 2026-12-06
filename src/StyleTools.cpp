@@ -1443,6 +1443,7 @@ namespace dm {
                         case 10: sp.color = eyeOutline; break;
                         case 12: sp.color = outline; break;
                         case 13: sp.color = detail; break;
+                        case 14: sp.color = hot; break; // drawn ornament lines in the second accent (cyan in Tsunami)
                         case 11: sp.color = o.pieceKind(sp.id) == 2 ? glow : o.pieceKind(sp.id) == 1 ? outline : detail; break;
                         default: break;
                         }
@@ -1616,13 +1617,13 @@ namespace dm {
             if (structBox) structJson["bounds"] = fmt::format("x {:.0f}-{:.0f}, y {:.0f}-{:.0f}", structBox->minX, structBox->maxX, structBox->minY, structBox->maxY);
             out["structure"] = structJson;
             // Layers, bottom to top, with the pieces each uses.
-            char const* roleName[14] = { "1 fill", "2 details/outlines", "background", "4 glow", "1b bevel light edge", "1c bevel dark panel", "1d eye beams",
-                "3 spikes", "1d eyes (dark)", "4b hot glow core", "3b eye outline", "3c inside details", "3d drawn shapes", "3e spike motif details" };
+            char const* roleName[15] = { "1 fill", "2 details/outlines", "background", "4 glow", "1b bevel light edge", "1c bevel dark panel", "1d eye beams",
+                "3 spikes", "1d eyes (dark)", "4b hot glow core", "3b eye outline", "3c inside details", "3d drawn shapes", "3e spike motif details", "3f ornament lines (hot)" };
             std::map<std::string, std::map<std::string, int>> layers;
             for (size_t i = 0; i < specs.size(); ++i) {
                 auto const& sp = specs[i];
                 std::string const piece = fmt::format("{} {} ch{}{}", sp.id, spriteOf(sp.id), sp.color, sp.zLayer ? fmt::format(" {}", zLayerName(sp.zLayer)) : "");
-                layers[roleName[std::min<int>(roles[i], 13)]][piece]++;
+                layers[roleName[std::min<int>(roles[i], 14)]][piece]++;
             }
             auto layersJson = matjson::Value::object();
             for (auto const& [name, pieces] : layers) {

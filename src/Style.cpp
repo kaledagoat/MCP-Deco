@@ -1645,7 +1645,7 @@ namespace dm {
             }
             double const mx = (x0 + x1) / 2, my = (y0 + y1) / 2, hh = (y1 - y0) / 2;
             double const s = std::clamp(hh / 45.0, 0.5, 3.0); // sizes were made on a body 3 blocks tall
-            auto seg = [&](double ax, double ay, double bx, double by) {
+            auto seg = [&](double ax, double ay, double bx, double by, int role = 12) {
                 if (res.specs.size() >= o.limit) return;
                 double const dx = bx - ax, dy = by - ay, len = std::hypot(dx, dy);
                 if (len < 0.5) return;
@@ -1659,12 +1659,39 @@ namespace dm {
                 c.noTouch = true;
                 res.specs.push_back(c);
                 res.styleOf.push_back(0);
-                res.roleOf.push_back(12);
+                res.roleOf.push_back(role);
             };
-            auto path = [&](std::vector<std::pair<double, double>> const& p, bool closed) {
-                for (size_t i = 0; i + 1 < p.size(); ++i) seg(p[i].first, p[i].second, p[i + 1].first, p[i + 1].second);
-                if (closed && p.size() > 2) seg(p.back().first, p.back().second, p[0].first, p[0].second);
+            auto path = [&](std::vector<std::pair<double, double>> const& p, bool closed, int role = 12) {
+                for (size_t i = 0; i + 1 < p.size(); ++i) seg(p[i].first, p[i].second, p[i + 1].first, p[i + 1].second, role);
+                if (closed && p.size() > 2) seg(p.back().first, p.back().second, p[0].first, p[0].second, role);
             };
+            constexpr double kPi = 3.14159265358979;
+            // one piece as it is (ornaments), no-touch
+            auto put = [&](int id, double x, double y, double rot, double scale, int role) {
+                if (res.specs.size() >= o.limit) return;
+                PlaceSpec c;
+                c.id = id;
+                c.x = x;
+                c.y = y;
+                c.rotation = norm360(rot);
+                c.scaleX = c.scaleY = std::round(scale * 1000) / 1000;
+                c.noTouch = true;
+                res.specs.push_back(c);
+                res.styleOf.push_back(0);
+                res.roleOf.push_back(role);
+            };
+            auto ring = [&](double cx, double cy, double r, double a0, double a1, int n) {
+                std::vector<std::pair<double, double>> p;
+                for (int i = 0; i <= n; ++i) {
+                    double const a = (a0 + (a1 - a0) * i / n) * kPi / 180.0;
+                    p.push_back({ cx + r * std::cos(a), cy + r * std::sin(a) });
+                }
+                return p;
+            };
+            auto diamond = [&](double cx, double cy, double hw, double hh2, int role) {
+                path({ { cx, cy + hh2 }, { cx + hw, cy }, { cx, cy - hh2 }, { cx - hw, cy } }, true, role);
+            };
+            double const W = x1 - x0, H = y1 - y0;
             for (auto const& name : o.drawShapes) {
                 if (name == "mouth") {
                     // a zigzag row of teeth across the lower body, the ends turning down
@@ -1775,6 +1802,69 @@ namespace dm {
                             seg(centerOf(cx) - 8 * s, cy * kGrid + 4 * s, centerOf(cx) + 8 * s, cy * kGrid + 4 * s);
                         }
                     }
+                } else if (name == "sun") {
+                    // Tsunami sun: a gold double half-ring sitting on the bottom edge, wavy gold rays curling up out of
+                    // it, each ending in a small diamond tick
+                    double const R = std::clamp(std::min(W, H * 1.6) * 0.16, 5.0, 40.0);
+                    double const cy = y0 + 3 * s;
+                    double const r2 = std::min({ R * 2.6, H - 6 * s, W / 2 - 6 * s });
+                    path(ring(mx, cy, R, 0, 180, 10), false);
+                    if (R > 8) path(ring(mx, cy, R - 2.5 * s, 0, 180, 10), false);
+                    if (r2 > R + 6 * s) {
+                        for (double a : { 25.0, 57.5, 90.0, 122.5, 155.0 }) {
+                            std::vector<std::pair<double, double>> p;
+                            for (int i = 0; i <= 4; ++i) {
+                                double const t = i / 4.0, r = R + 3 * s + t * (r2 - R - 3 * s);
+                                double const aa = (a + 10 * std::sin(t * kPi * 1.5)) * kPi / 180.0;
+                                p.push_back({ mx + r * std::cos(aa), cy + r * std::sin(aa) });
+                            }
+                            path(p, false);
+                            diamond(p.back().first, p.back().second, 1.6 * s, 2.6 * s, 14);
+                        }
+                    }
+                } else if (name == "medallions") {
+                    // cyan star medallions: a round glow disc, a thin ring and a four-point star, left and right up high
+                    double const m = std::clamp(std::min(W * 0.11, H * 0.15), 4.0, 24.0);
+                    for (int side : { -1, 1 }) {
+                        double const cx = mx + side * W * 0.28, cy = my + H * 0.2;
+                        put(1888, cx, cy, 0, m / 22.0, 9);
+                        auto p = ring(cx, cy, m, 0, 360, 12);
+                        p.pop_back();
+                        path(p, true, 14);
+                        std::vector<std::pair<double, double>> st;
+                        for (int k = 0; k < 8; ++k) {
+                            double const a = k * 45 * kPi / 180.0, r = k % 2 ? 0.22 * m : 0.72 * m;
+                            st.push_back({ cx + r * std::cos(a), cy + r * std::sin(a) });
+                        }
+                        path(st, true, 14);
+                    }
+                } else if (name == "sunbursts") {
+                    // gold sunbursts: spike art (153) in a ring pointing outward, a soft gold glow in the middle
+                    double const b = std::clamp(std::min(W * 0.13, H * 0.18), 5.0, 30.0);
+                    double const ph = o.spriteHeight ? std::max(1.0, o.spriteHeight(153)) : 30.0;
+                    double const k = b * 0.8 / ph;
+                    for (int side : { -1, 1 }) {
+                        double const cx = mx + side * W * 0.25, cy = my - H * 0.12;
+                        for (int i = 0; i < 10; ++i) {
+                            double const a = i * 36.0 + side * 9.0;
+                            double const ar = a * kPi / 180.0;
+                            put(153, cx + 0.55 * b * std::cos(ar), cy + 0.55 * b * std::sin(ar), 90 - a, k, 11);
+                        }
+                        put(1888, cx, cy, 0, b / 40.0, 3);
+                    }
+                } else if (name == "diamond_chain") {
+                    // a vertical chain of small cyan diamonds down the middle line
+                    double const top = y1 - H * 0.12, bot = y0 + H * 0.18, step = 9 * s;
+                    for (double y = top - 2.6 * s; y > bot; y -= step) diamond(mx, y, 2.0 * s, 3.6 * s, 14);
+                } else if (name == "dotted_arc") {
+                    // a row of small gold glow dots along a low arch over the bottom edge, under a gold dome line
+                    double const R = std::min(W * 0.42, H * 0.7);
+                    int const n = std::max(5, static_cast<int>(std::round(kPi * R * 0.78 / (7 * s))));
+                    for (int i = 0; i <= n; ++i) {
+                        double const a = (20 + 140.0 * i / n) * kPi / 180.0;
+                        put(1888, mx + R * std::cos(a), y0 + R * std::sin(a), 0, 0.05 * s, 3);
+                    }
+                    path(ring(mx, y0, R * 0.62, 0, 180, 10), false);
                 } else if (name == "cheek_marks") {
                     // two short slanted lines under each eye's outer side (left; the mirror makes the right)
                     for (double k : { 0.0, 4.0 }) {
@@ -2123,7 +2213,7 @@ namespace dm {
                         spec.hasZOrder = true;
                     }
                 }
-                else if (role == 7 || role == 10 || role == 11 || role == 12 || role == 13) {
+                else if (role == 7 || role == 10 || role == 11 || role == 12 || role == 13 || role == 14) {
                     spec.zLayer = t1;
                 }
                 else if (role == 8) {
