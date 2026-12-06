@@ -10,6 +10,7 @@
 #include <atomic>
 #include <cstdlib>
 #include <filesystem>
+#include <fstream>
 #include <mutex>
 #include <string>
 #include <thread>
@@ -118,7 +119,21 @@ namespace {
             std::lock_guard lock(a.mutex);
             resume = a.sessionId;
         }
-        std::string cmd = fmt::format("\"{}\" -p --output-format stream-json --verbose --allowedTools \"mcp__gd-deco,Skill,Read\"", exe);
+        // The deco server's address goes with every run (a small config file), so the tools connect whatever folder
+        // Claude Code starts in.
+        auto mcpFile = Mod::get()->getSaveDir() / "panel-mcp.json";
+        {
+            int const port = static_cast<int>(Mod::get()->getSettingValue<int64_t>("port"));
+            auto cfg = matjson::Value::object();
+            auto server = matjson::Value::object();
+            server["type"] = "http";
+            server["url"] = fmt::format("http://127.0.0.1:{}/mcp", port);
+            cfg["mcpServers"] = matjson::Value::object();
+            cfg["mcpServers"]["gd-deco"] = server;
+            std::ofstream(mcpFile, std::ios::binary) << cfg.dump();
+        }
+        std::string cmd = fmt::format("\"{}\" -p --output-format stream-json --verbose --mcp-config \"{}\" --allowedTools \"mcp__gd-deco,Skill,Read\"",
+            exe, mcpFile.string());
         if (!resume.empty()) cmd += " --resume " + resume;
 
         SECURITY_ATTRIBUTES sa { sizeof(sa), nullptr, TRUE };
