@@ -300,7 +300,24 @@ namespace dm {
             auto editor = LevelEditorLayer::get();
             auto const& byId = catalogById();
             for (auto obj : objs) {
-                if (kindOf(obj) != "solid") continue;
+                auto const kind = kindOf(obj);
+                if (kind == "deco") {
+                    // A block-like deco piece filling a whole grid cell (e.g. square_05) is part of the structure.
+                    auto it = byId.find(obj->m_objectID);
+                    if (it == byId.end() || std::fabs(it->second->w - 30) > 1 || std::fabs(it->second->h - 30) > 1) continue;
+                    auto const& f = it->second->frame;
+                    if (!f.starts_with("square_") && !f.starts_with("block") && !f.starts_with("lightsquare")) continue;
+                    auto kvd = editor ? parseObjectString(obj->getSaveString(editor)) : std::map<int, std::string> {};
+                    auto num = [&](int key, double def) { auto v = kvd.find(key); return v == kvd.end() || v->second.empty() ? def : std::atof(v->second.c_str()); };
+                    double const legacy = num(32, 1);
+                    if (std::fabs(num(128, legacy) - 1) > 0.01 || std::fabs(num(129, legacy) - 1) > 0.01) continue;
+                    if (std::fmod(std::fabs(num(6, 0)), 90.0) > 0.5) continue;
+                    double const x = obj->getPositionX(), y = obj->getPositionY();
+                    if (std::fabs(std::fmod(x - 15, 30)) > 1 || std::fabs(std::fmod(y - 15, 30)) > 1) continue;
+                    gridRects.push_back({ x - 15, y - 15, x + 15, y + 15 });
+                    continue;
+                }
+                if (kind != "solid") continue;
                 std::map<int, std::string> kv;
                 if (editor) kv = parseObjectString(obj->getSaveString(editor));
                 auto get = [&](int key) -> std::string { auto it = kv.find(key); return it == kv.end() ? std::string() : it->second; };

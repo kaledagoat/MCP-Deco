@@ -273,6 +273,7 @@ namespace dm {
                 "slopes": {"type": "boolean", "description": "Slopes and other solids that aren't whole blocks (half blocks, thin platforms), each with motifs learned around solids of the same shape, turned and flipped to match (default true)."}
               }},
               "density": {"type": "number", "description": "How much to decorate: 1 = as much as the creators did, 0.5 = half, up to 3."},
+              "scene_colors": {"type": "boolean", "description": "Also set the level's background, ground, middleground and line colours to the style's, so the deco is seen the way its creator lit it (default false; the old colours are in the answer)."},
               "consistent": {"type": "boolean", "description": "One motif per part across the target, every top edge alike, each slope shape alike (default true). false: every edge picks its own."},
               "seed": {"type": "integer", "description": "Random seed; the same seed gives the same result. Default: random (the answer says which)."},
               "limit": {"type": "integer", "description": "Most objects to place (default 2000, at most 4000)."},

@@ -944,6 +944,43 @@ namespace dm {
         extra["decorated"] = counts;
         extra["seed"] = static_cast<int>(o.seed);
         if (channels.size()) extra["colour_channels"] = channels;
+
+        // Scene colours: the background, ground, middleground and line colours of the first style that set them, so
+        // the deco is seen against what its creator drew it on (hell: black shapes, additive red glow on black).
+        // The old colours are in the answer so they can be put back with set_color_channel.
+        if (boolArg(args, "scene_colors", false)) {
+            auto scene = matjson::Value::array();
+            auto manager = editor->m_levelSettings ? editor->m_levelSettings->m_effectManager : nullptr;
+            for (int ch : { 1000, 1001, 1009, 1013, 1014, 1002 }) {
+                Style const* from = nullptr;
+                for (auto s : styles) {
+                    for (auto const& c : s->palette) {
+                        if (c.channel == ch) from = s;
+                    }
+                    if (from) break;
+                }
+                if (!from) continue;
+                int player = 0;
+                auto color = styleColor(*from, ch, player);
+                if (player) continue;
+                auto e = matjson::Value::object();
+                e["channel"] = ch;
+                e["name"] = ch == 1000 ? "background" : ch == 1001 ? "ground 1" : ch == 1009 ? "ground 2" : ch == 1002 ? "line" : "middleground";
+                if (manager) {
+                    if (auto old = manager->getColorAction(ch)) {
+                        e["was"] = hexColor(old->m_fromColor.r, old->m_fromColor.g, old->m_fromColor.b);
+                        if (old->m_blending) e["was_blending"] = true;
+                    }
+                }
+                setChannelColor(editor, ch, { static_cast<GLubyte>(color.r), static_cast<GLubyte>(color.g), static_cast<GLubyte>(color.b) },
+                    color.blending, static_cast<float>(color.opacity));
+                e["now"] = hexColor(color.r, color.g, color.b);
+                if (color.blending) e["blending"] = true;
+                e["from_style"] = from->name;
+                scene.push(e);
+            }
+            extra["scene_colours"] = scene;
+        }
         if (applied.truncated) extra["truncated"] = fmt::format("Stopped at the limit of {} objects.", o.limit);
         if (!skippedIds.empty()) extra["skipped_ids"] = fmt::format("{}", fmt::join(skippedIds, ", "));
         extra["tip"] = "Take a screenshot to judge it. Not right? undo, then try another seed, a different density, or other parts.";
