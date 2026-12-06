@@ -76,6 +76,7 @@ namespace dm {
         bool hasZOrder = false;
         bool noTouch = false; // a solid/hazard the creator used as decoration
         bool hot = false;     // glows.json: a hot glow (the yellow-white core colour, not the glow colour)
+        bool band = false;    // glows.json edges: one piece stretched along each whole run of edge (a continuous band)
     };
 
     struct Motif {

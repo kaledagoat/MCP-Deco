@@ -946,6 +946,7 @@ namespace dm {
             p.color = static_cast<int>(field["color"].asInt().unwrapOr(0));
             p.detail = static_cast<int>(field["detail_color"].asInt().unwrapOr(0));
             p.hot = field["hot"].asBool().unwrapOr(false);
+            p.band = field["band"].asBool().unwrapOr(false);
             if (field.contains("z_layer")) zLayerFromName(field["z_layer"].asString().unwrapOr("default"), p.zLayer);
             if (field.contains("z_order")) {
                 p.zOrder = static_cast<int>(field["z_order"].asInt().unwrapOr(0));
@@ -1338,10 +1339,19 @@ namespace dm {
                     for (size_t i = 0; i < specs.size() && !fillChannel; ++i) {
                         if (roles[i] == 0) fillChannel = channelOf(specs[i]);
                     }
+                    // The brief's fill colour (e.g. a dark red instead of the style's grey-black): its own channel.
+                    bool const ownFill = bc["fill"].isString();
+                    if (ownFill) {
+                        if (int const f = freeChannel()) {
+                            setColor(editor, f, hexToColor(bc["fill"].asString().unwrapOr(""), { 20, 0, 0 }), false, 1.0f, 0, "fill");
+                            fillChannel = f;
+                        }
+                    }
                     for (size_t i = 0; i < specs.size(); ++i) {
                         auto& sp = specs[i];
                         sp.detailColor = 0;
                         switch (roles[i]) {
+                        case 0: if (ownFill) sp.color = fillChannel; break;
                         case 1: sp.color = o.pieceKind(sp.id) == 1 ? outline : o.pieceKind(sp.id) == 2 ? glow : detail; break;
                         case 3: sp.color = glow; break;
                         case 4: sp.color = ring; break;
@@ -1559,6 +1569,9 @@ namespace dm {
             auto ec = matjson::Value::object();
             if (familyBase && planned.contains(familyBase)) ec["base"] = hexColor(planned[familyBase].r, planned[familyBase].g, planned[familyBase].b);
             if (familyHot && planned.contains(familyHot)) ec["hot"] = hexColor(planned[familyHot].r, planned[familyHot].g, planned[familyHot].b);
+            for (auto const& [ch, c] : planned) {
+                if (c.role == "fill") ec["fill"] = hexColor(c.r, c.g, c.b);
+            }
             for (auto const& [ch, c] : planned) {
                 if (!c.copyOf) continue;
                 char const* key = c.role == "outlines" ? "outlines" : c.role == "details + spikes" ? "details" : c.role == "glow (additive)" ? "glow"

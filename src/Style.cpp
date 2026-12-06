@@ -1697,9 +1697,26 @@ namespace dm {
                     if (!gl) continue;
                     auto const& f = kFrames[s];
                     int const nx = static_cast<int>(f.nx), ny = static_cast<int>(f.ny);
+                    int const tx = static_cast<int>(f.tx), ty = static_cast<int>(f.ty);
+                    GlowSet perCell { {}, gl->style }, band { {}, gl->style };
+                    for (auto const& p : gl->pieces) (p.band ? band : perCell).pieces.push_back(p);
+                    auto exposed = [&](int x, int y) { return solids.has(x, y) && !solids.has(x + nx, y + ny); };
                     for (auto const& [cx, cy] : cells) {
-                        if (solids.has(cx + nx, cy + ny)) continue;
-                        putFramed(*gl, centerOf(cx) + nx * kHalf, centerOf(cy) + ny * kHalf, f);
+                        if (!exposed(cx, cy)) continue;
+                        if (!perCell.pieces.empty()) putFramed(perCell, centerOf(cx) + nx * kHalf, centerOf(cy) + ny * kHalf, f);
+                        // A band: one piece per run of exposed edge, stretched to the run's length (no gaps between cells).
+                        if (band.pieces.empty() || exposed(cx - tx, cy - ty)) continue;
+                        int n = 0;
+                        for (int x = cx, y = cy; exposed(x, y); x += tx, y += ty) ++n;
+                        double const mx = centerOf(cx) + tx * kGrid * (n - 1) / 2.0 + nx * kHalf;
+                        double const my = centerOf(cy) + ty * kGrid * (n - 1) / 2.0 + ny * kHalf;
+                        for (auto p : band.pieces) {
+                            double const w = o.spriteLength ? std::max(1.0, o.spriteLength(p.id)) : kGrid;
+                            p.sx = n * kGrid / w;
+                            p.u = 0;
+                            GlowSet one { { p }, band.style };
+                            putFramed(one, mx, my, f);
+                        }
                     }
                 }
             }
@@ -1731,13 +1748,14 @@ namespace dm {
                             }
                         }
                         if (featureGlow) {
+                            // Eyes: offsets in screen terms, u towards the body's middle, v up (not turned with the eye,
+                            // so both eyes move the same way, mirrored).
+                            double sumX = 0;
+                            for (auto const& [cx, cy] : cells) sumX += centerOf(cx);
+                            double const midX = cells.empty() ? a.x : sumX / cells.size();
+                            double const toMid = a.x < midX - 0.5 ? 1 : a.x > midX + 0.5 ? -1 : 0;
                             for (auto const& p : featureGlow->pieces) {
-                                double x, y;
-                                toWorld(a, p.u, p.v, x, y);
-                                double rot = p.rot;
-                                bool fx = p.fx, fy = p.fy;
-                                throughFlips(a, rot, fx, fy);
-                                putGlow(p, featureGlow->style, x, y, a.rot + rot, fx, fy);
+                                putGlow(p, featureGlow->style, a.x + p.u * toMid, a.y + p.v, p.rot, p.fx, p.fy);
                             }
                             continue;
                         }
