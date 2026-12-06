@@ -384,6 +384,19 @@ namespace dm {
                 if (structure) structure->push_back(obj);
                 if (isGridBlock(slope, w, h)) {
                     gridRects.push_back(toRect(obj->getObjectRect()));
+                    // An outline block (a corner piece...) can be an eye's outline: offered like a stroke.
+                    if (strokeSpecs && it != byId.end() && it->second->frame.find("utline") != std::string::npos) {
+                        PlaceSpec sp;
+                        sp.id = obj->m_objectID;
+                        sp.x = obj->getPositionX();
+                        sp.y = obj->getPositionY();
+                        sp.rotation = num(6, 0);
+                        sp.scaleX = sx;
+                        sp.scaleY = sy;
+                        sp.flipX = get(4) == "1";
+                        sp.flipY = get(5) == "1";
+                        strokeSpecs->push_back(sp);
+                    }
                     continue;
                 }
                 ShapeAnchor a;
