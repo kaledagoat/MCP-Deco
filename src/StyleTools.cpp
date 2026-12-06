@@ -796,7 +796,8 @@ namespace dm {
         }
         std::vector<Rect> rects;
         std::vector<ShapeAnchor> anchors;
-        splitSolids(objs, rects, anchors);
+        std::vector<GameObject*> structure;
+        splitSolids(objs, rects, anchors, &structure);
         auto solids = CellSet::fromRects(rects);
         if (solids.size() == 0 && anchors.empty()) {
             return fail(fmt::format("There are no blocks in the {} to decorate. Select the blocks (or give an area with blocks in it).", target));
@@ -819,6 +820,15 @@ namespace dm {
         o.shapes = part("slopes", true);
         o.density = std::clamp(numArg(args, "density", 1.0), 0.05, 3.0);
         o.consistent = boolArg(args, "consistent", true);
+        o.layered = boolArg(args, "layered", true);
+        o.pieceKind = [](int id) {
+            auto f = spriteOf(id);
+            for (auto& c : f) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+            if (f.find("gradient") != std::string::npos || f.find("glow") != std::string::npos || f.find("shine") != std::string::npos ||
+                f.find("spiral") != std::string::npos) return 2;
+            if (f.find("outline") != std::string::npos || f.find("line") != std::string::npos) return 1;
+            return 0;
+        };
         o.fill = part("fill", true);
         // The player's own fill pieces (styles/fills.json)
         if (auto text = readFile(stylesDir() / "fills.json")) {
@@ -1011,6 +1021,20 @@ namespace dm {
         if (applied.truncated) extra["truncated"] = fmt::format("Stopped at the limit of {} objects.", o.limit);
         if (!skippedIds.empty()) extra["skipped_ids"] = fmt::format("{}", fmt::join(skippedIds, ", "));
         extra["tip"] = "Take a screenshot to judge it. Not right? undo, then try another seed, a different density, or other parts.";
+        // Hide the structure's own blocks (they still collide): only the decoration shows.
+        if (boolArg(args, "hide_blocks", true) && o.fill) {
+            auto hiddenUids = matjson::Value::array();
+            for (auto obj : structure) {
+                if (obj->m_isHide) continue;
+                obj->m_isHide = true;
+                hiddenUids.push(obj->m_uniqueID);
+            }
+            if (hiddenUids.size()) {
+                extra["hidden_blocks"] = hiddenUids;
+                extra["hidden_note"] = "The structure's blocks are hidden (still solid). Show them again with set_hidden {uids, hidden:false}.";
+            }
+        }
+        if (applied.droppedOutside) extra["details_outside_left_out"] = applied.droppedOutside;
         auto result = placeBatch(editor, std::move(specs), "styled decoration", extra);
         return result;
     }

@@ -37,7 +37,8 @@ namespace dm::ed {
     std::vector<GameObject*> objectsIn(LevelEditorLayer* editor, Rect const& area);
     std::vector<Rect> solidRects(std::vector<GameObject*> const& objs);
     // Solids split for styled decorating: whole blocks as grid rects, slopes and other shapes as anchors.
-    void splitSolids(std::vector<GameObject*> const& objs, std::vector<Rect>& gridRects, std::vector<ShapeAnchor>& anchors);
+    void splitSolids(std::vector<GameObject*> const& objs, std::vector<Rect>& gridRects, std::vector<ShapeAnchor>& anchors,
+        std::vector<GameObject*>* structure = nullptr);
     Rect viewRect(LevelEditorLayer* editor, bool aboveToolbar);
     std::optional<Rect> boundsOf(std::vector<GameObject*> const& objs);
     std::optional<Rect> areaArg(matjson::Value const& args);

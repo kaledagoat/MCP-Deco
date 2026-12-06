@@ -124,6 +124,11 @@ namespace dm {
         bool fill = true;       // first fill every block and slope with the style's fill piece, then the details
         // The player's own fills (fills.json): key "blocks" or a shape key. A colour / layer of 0 takes the style's.
         std::map<std::string, MotifPiece> userFills;
+        // Layered: fill (B1), then outlines (default layer), details (T1), glow (T2), in that order; outlines and
+        // details must sit inside the structure (only glow may spill past its edges). pieceKind: 0 detail,
+        // 1 outline, 2 glow (from the sprite name).
+        bool layered = true;
+        std::function<int(int id)> pieceKind;
         uint32_t seed = 1;
         Rect area;              // where background patches may go
         size_t limit = 3000;
@@ -137,6 +142,8 @@ namespace dm {
         std::set<std::string> shapesWithoutMotifs; // shapes in the target none of the styles has deco for
         std::set<int> channels; // colour channels the placed pieces use (to import the palette)
         std::vector<int> styleOf; // for each spec, which of the given styles it came from
+        std::vector<uint8_t> roleOf; // for each spec: 0 fill, 1 detail (edges, corners, slopes, on blocks), 2 background
+        int droppedOutside = 0;      // details left out because they sat outside the structure
         bool truncated = false;
     };
 

@@ -297,7 +297,8 @@ namespace dm {
             return out;
         }
 
-        void splitSolids(std::vector<GameObject*> const& objs, std::vector<Rect>& gridRects, std::vector<ShapeAnchor>& anchors) {
+        void splitSolids(std::vector<GameObject*> const& objs, std::vector<Rect>& gridRects, std::vector<ShapeAnchor>& anchors,
+            std::vector<GameObject*>* structure) {
             auto editor = LevelEditorLayer::get();
             auto const& byId = catalogById();
             for (auto obj : objs) {
@@ -316,6 +317,7 @@ namespace dm {
                     double const x = obj->getPositionX(), y = obj->getPositionY();
                     if (std::fabs(std::fmod(x - 15, 30)) > 1 || std::fabs(std::fmod(y - 15, 30)) > 1) continue;
                     gridRects.push_back({ x - 15, y - 15, x + 15, y + 15 });
+                    if (structure) structure->push_back(obj);
                     continue;
                 }
                 if (kind != "solid") continue;
@@ -331,6 +333,7 @@ namespace dm {
                 double const h = (it == byId.end() ? 30.0 : it->second->h) * std::fabs(sy);
                 bool const slope = obj->getType() == GameObjectType::Slope;
                 if (isStroke(slope, w, h)) continue;
+                if (structure) structure->push_back(obj);
                 if (isGridBlock(slope, w, h)) {
                     gridRects.push_back(toRect(obj->getObjectRect()));
                     continue;
@@ -841,6 +844,19 @@ namespace dm {
             return ok(out);
         }
 
+        ToolResult setHiddenTool(matjson::Value const& args) {
+            std::string error;
+            auto editor = editorFor(true, error);
+            if (!editor) return fail(error);
+            auto objs = objectsByUid(editor, args["uids"]);
+            bool const hidden = boolArg(args, "hidden", true);
+            for (auto obj : objs) obj->m_isHide = hidden;
+            auto out = matjson::Value::object();
+            out["changed"] = static_cast<int>(objs.size());
+            out["hidden"] = hidden;
+            return ok(out);
+        }
+
         ToolResult undoTool(matjson::Value const&) {
             std::string error;
             auto editor = editorFor(true, error);
@@ -863,6 +879,7 @@ namespace dm {
             if (name == "get_color_channels") return getColorChannels(args);
             if (name == "delete_objects") return deleteObjects(args);
             if (name == "select_objects") return selectObjectsTool(args);
+            if (name == "set_hidden") return setHiddenTool(args);
             if (name == "undo") return undoTool(args);
             if (name == "get_style") return getStyleTool(args);
             if (name == "decorate_with_style") return decorateWithStyleTool(args);

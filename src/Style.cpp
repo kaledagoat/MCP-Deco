@@ -1269,6 +1269,7 @@ namespace dm {
             return it->second;
         };
 
+        int stampRole = 1; // 1 detail, 2 background (set before the background pass)
         auto stamp = [&](Picked const& picked, double ax, double ay, Frame const& f) {
             for (auto const& p : picked.motif->pieces) {
                 if (res.specs.size() >= o.limit) {
@@ -1294,6 +1295,7 @@ namespace dm {
                 if (p.detail) res.channels.insert(p.detail);
                 res.specs.push_back(std::move(spec));
                 res.styleOf.push_back(picked.style);
+                res.roleOf.push_back(static_cast<uint8_t>(stampRole));
             }
         };
 
@@ -1329,6 +1331,7 @@ namespace dm {
                 if (p.detail) res.channels.insert(p.detail);
                 res.specs.push_back(std::move(spec));
                 res.styleOf.push_back(style);
+                res.roleOf.push_back(0);
             };
             int blockStyle = -1;
             for (int i = 0; i < static_cast<int>(styles.size()) && blockStyle < 0; ++i) {
@@ -1492,12 +1495,14 @@ namespace dm {
                     if (p.detail) res.channels.insert(p.detail);
                     res.specs.push_back(std::move(spec));
                     res.styleOf.push_back(m.style);
+                    res.roleOf.push_back(1);
                 }
                 res.shapesDecorated++;
             }
         }
 
         if (o.background && o.area.valid()) {
+            stampRole = 2;
             Pool pool = poolOf(styles, &Style::background, false);
             int px0 = static_cast<int>(std::floor(o.area.minX / kPatch)), px1 = static_cast<int>(std::floor((o.area.maxX - 0.01) / kPatch));
             int py0 = static_cast<int>(std::floor(o.area.minY / kPatch)), py1 = static_cast<int>(std::floor((o.area.maxY - 0.01) / kPatch));
@@ -1517,6 +1522,51 @@ namespace dm {
                     }
                 }
             }
+        }
+        // Layers: fill, outlines, details, glow - and only glow outside the structure.
+        if (o.layered && o.pieceKind) {
+            auto inside = [&](double x, double y) {
+                if (solids.has(cellOf(x), cellOf(y))) return true;
+                for (auto const& a : anchors) {
+                    if (detailOfBlocks(a, solids)) continue;
+                    double lx, ly;
+                    toLocal(a, x - a.x, y - a.y, lx, ly);
+                    if (std::fabs(lx) <= a.hw + 2 && std::fabs(ly) <= a.hh + 2) return true;
+                }
+                return false;
+            };
+            int b1 = 0, t1 = 0, t2 = 0;
+            zLayerFromName("B1", b1);
+            zLayerFromName("T1", t1);
+            zLayerFromName("T2", t2);
+            ApplyResult out;
+            out.channels.clear();
+            for (size_t i = 0; i < res.specs.size(); ++i) {
+                auto spec = res.specs[i];
+                int const role = res.roleOf[i];
+                if (role == 0) {
+                    spec.zLayer = b1;
+                    spec.zOrder = 0;
+                    spec.hasZOrder = true;
+                }
+                else if (role == 1) {
+                    int const kind = o.pieceKind(spec.id);
+                    if (kind != 2 && !inside(spec.x, spec.y)) {
+                        res.droppedOutside++;
+                        continue;
+                    }
+                    spec.zLayer = kind == 1 ? 0 : kind == 2 ? t2 : t1;
+                }
+                if (spec.color) out.channels.insert(spec.color);
+                if (spec.detailColor) out.channels.insert(spec.detailColor);
+                out.specs.push_back(std::move(spec));
+                out.styleOf.push_back(res.styleOf[i]);
+                out.roleOf.push_back(res.roleOf[i]);
+            }
+            res.specs = std::move(out.specs);
+            res.styleOf = std::move(out.styleOf);
+            res.roleOf = std::move(out.roleOf);
+            res.channels = std::move(out.channels);
         }
         return res;
     }

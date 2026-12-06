@@ -184,6 +184,12 @@ namespace dm {
             "inputSchema": {"type": "object", "properties": {"uids": {"type": "array", "items": {"type": "integer"}}}, "required": ["uids"]}
           },
           {
+            "name": "set_hidden",
+            "title": "Hide or show objects",
+            "description": "Set the Hide option of objects by uid (hidden objects still collide but aren't drawn in the level). decorate_with_style hides the blocks it decorates; this shows them again.",
+            "inputSchema": {"type": "object", "properties": {"uids": {"type": "array", "items": {"type": "integer"}}, "hidden": {"type": "boolean", "description": "Default true."}}, "required": ["uids"]}
+          },
+          {
             "name": "undo",
             "title": "Undo",
             "description": "Undo the editor's last action (like Ctrl+Z).",
@@ -279,6 +285,8 @@ namespace dm {
               }},
               "density": {"type": "number", "description": "How much to decorate: 1 = as much as the creators did, 0.5 = half, up to 3."},
               "object_color": {"type": "boolean", "description": "With scene_colors: also the Object colour (1004), the default colour of blocks and spikes, so the level's blocks take the style's colour (hell: black). Recolours every object on 1004 (default false)."},
+              "layered": {"type": "boolean", "description": "Fill (B1), then outlines (default layer), details (T1), glow (T2); outlines and details only inside the structure (default true)."},
+              "hide_blocks": {"type": "boolean", "description": "Hide the decorated blocks (still solid) so only the decoration shows (default true; set_hidden shows them again)."},
               "scene_colors": {"type": "boolean", "description": "Also set the level's background, ground, middleground and line colours to the style's, so the deco is seen the way its creator lit it (default false; the old colours are in the answer)."},
               "consistent": {"type": "boolean", "description": "One motif per part across the target, every top edge alike, each slope shape alike (default true). false: every edge picks its own."},
               "seed": {"type": "integer", "description": "Random seed; the same seed gives the same result. Default: random (the answer says which)."},
