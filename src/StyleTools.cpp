@@ -1616,7 +1616,7 @@ namespace dm {
             if (structBox) structJson["bounds"] = fmt::format("x {:.0f}-{:.0f}, y {:.0f}-{:.0f}", structBox->minX, structBox->maxX, structBox->minY, structBox->maxY);
             out["structure"] = structJson;
             // Layers, bottom to top, with the pieces each uses.
-            char const* roleName[14] = { "1 fill", "2 details/outlines", "background", "4 glow", "1b bevel light edge", "1c bevel dark panel", "0 beams (B2)",
+            char const* roleName[14] = { "1 fill", "2 details/outlines", "background", "4 glow", "1b bevel light edge", "1c bevel dark panel", "1d eye beams",
                 "3 spikes", "1d eyes (dark)", "4b hot glow core", "3b eye outline", "3c inside details", "3d drawn shapes", "3e spike motif details" };
             std::map<std::string, std::map<std::string, int>> layers;
             for (size_t i = 0; i < specs.size(); ++i) {

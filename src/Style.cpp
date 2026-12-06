@@ -2064,23 +2064,28 @@ namespace dm {
         }
         bool const haveBounds = bx0 < bx1 && by0 < by1;
 
-        // Beams: thin vertical lines behind the structure, spaced evenly from its middle out, as tall as it.
-        if (glowLayer && o.beams && haveBounds && o.beamId > 0) {
+        // Beams: only across eyes (features) - thin vertical lines inside each eye, spaced evenly from its middle
+        // out, as tall as the eye. Never behind the whole structure (they showed up behind spikes on short towers).
+        if (glowLayer && o.beams && o.beamId > 0) {
             double const len = o.spriteLength ? std::max(1.0, o.spriteLength(o.beamId)) : 30.0;
-            double const mid = (bx0 + bx1) / 2, cy = (by0 + by1) / 2, h = by1 - by0;
-            int const n = static_cast<int>(std::floor((bx1 - bx0) / 2 / o.beamStep));
-            for (int k = -n; k <= n; ++k) {
-                if (res.specs.size() >= o.limit) break;
-                PlaceSpec spec;
-                spec.id = o.beamId;
-                spec.x = mid + k * o.beamStep;
-                spec.y = cy;
-                spec.rotation = 90;
-                spec.scaleX = spec.scaleY = std::round(h / len * 100) / 100;
-                res.specs.push_back(spec);
-                res.styleOf.push_back(0);
-                res.roleOf.push_back(6);
-                res.beamsPlaced++;
+            for (auto const& a : anchors) {
+                if (!isFeature(a)) continue;
+                bool const turned = std::fmod(std::fabs(a.rot), 180.0) > 45 && std::fmod(std::fabs(a.rot), 180.0) < 135;
+                double const hw = turned ? a.hh : a.hw, hh = turned ? a.hw : a.hh;
+                int const n = static_cast<int>(std::floor((hw - 1) / o.beamStep));
+                for (int k = -n; k <= n; ++k) {
+                    if (res.specs.size() >= o.limit) break;
+                    PlaceSpec spec;
+                    spec.id = o.beamId;
+                    spec.x = a.x + k * o.beamStep;
+                    spec.y = a.y;
+                    spec.rotation = 90;
+                    spec.scaleX = spec.scaleY = std::round(2 * hh / len * 100) / 100;
+                    res.specs.push_back(spec);
+                    res.styleOf.push_back(0);
+                    res.roleOf.push_back(6);
+                    res.beamsPlaced++;
+                }
             }
         }
 
@@ -2132,10 +2137,8 @@ namespace dm {
                     spec.hasZOrder = true;
                 }
                 else if (role == 6) {
-                    int b2 = 0;
-                    zLayerFromName("B2", b2);
-                    spec.zLayer = b2;
-                    spec.zOrder = -800;
+                    spec.zLayer = b1;
+                    spec.zOrder = 21; // eye beams: just over the eye's dark fill, under the eye glow
                     spec.hasZOrder = true;
                 }
                 else if (role == 1) {
