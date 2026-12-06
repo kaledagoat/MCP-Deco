@@ -2,6 +2,7 @@
 
 #include "DecoPlanner.hpp"
 #include "EditorShared.hpp"
+#include "LevelData.hpp"
 #include "ObjectString.hpp"
 #include "Screenshot.hpp"
 
@@ -36,8 +37,15 @@ namespace dm {
         // ------------------------------------------------------------------ helpers
 
         std::string kindOf(GameObject* obj) {
-            if (obj->m_isTrigger) return "trigger";
-            switch (obj->m_objectType) {
+            // The game's own getType() and id/sprite checks, not raw member fields: those offsets can be wrong in the
+            // bindings, which left every object as "other" (no blocks, no deco, so styles learned nothing).
+            if (isTriggerId(obj->m_objectID)) return "trigger";
+            {
+                auto const& keys = ObjectToolbox::sharedState()->m_allKeys;
+                auto it = keys.find(obj->m_objectID);
+                if (it != keys.end() && it->second.starts_with("edit_e")) return "trigger";
+            }
+            switch (obj->getType()) {
                 case GameObjectType::Solid:
                 case GameObjectType::Breakable:
                 case GameObjectType::Slope: return "solid";
