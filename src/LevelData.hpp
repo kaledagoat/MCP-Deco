@@ -18,6 +18,7 @@ namespace dm {
         int color = 0, detailColor = 0;
         int zLayer = 0, zOrder = 0;
         bool hasZOrder = false;
+        bool noTouch = false; // key 121: a solid/hazard used as decoration
         std::vector<int> groups;
         std::map<int, std::string> trigger; // every key, kept only for trigger objects
     };

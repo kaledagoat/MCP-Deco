@@ -28,6 +28,7 @@ namespace dm {
         int zLayer = 0;      // the game's raw z layer value (see zLayerFromName)
         int zOrder = 0;
         bool hasZOrder = false;
+        bool noTouch = false; // solids/hazards used as decoration: no collision
         std::vector<int> groups;
         int editorLayer = -1; // -1: the editor's current layer
     };

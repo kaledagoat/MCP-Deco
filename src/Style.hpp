@@ -54,6 +54,7 @@ namespace dm {
         bool fx = false, fy = false;
         int color = 0, detail = 0, zLayer = 0, zOrder = 0;
         bool hasZOrder = false;
+        bool noTouch = false; // a solid/hazard the creator used as decoration
     };
 
     struct Motif {

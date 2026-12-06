@@ -18,7 +18,7 @@ namespace dm {
 
         // Object string keys (the game's level format).
         constexpr int kId = 1, kX = 2, kY = 3, kFlipX = 4, kFlipY = 5, kRotation = 6, kEditorLayer = 20, kColor = 21,
-                      kDetailColor = 22, kZLayer = 24, kZOrder = 25, kGroups = 57, kScaleX = 128, kScaleY = 129;
+                      kDetailColor = 22, kZLayer = 24, kZOrder = 25, kGroups = 57, kNoTouch = 121, kScaleX = 128, kScaleY = 129;
     }
 
     bool zLayerFromName(std::string const& name, int& out) {
@@ -73,6 +73,7 @@ namespace dm {
         if (spec.detailColor > 0) add(kDetailColor, std::to_string(spec.detailColor));
         if (spec.zLayer != 0) add(kZLayer, std::to_string(spec.zLayer));
         if (spec.hasZOrder) add(kZOrder, std::to_string(spec.zOrder));
+        if (spec.noTouch) add(kNoTouch, "1");
         if (!spec.groups.empty()) {
             std::string groups;
             for (size_t i = 0; i < spec.groups.size(); ++i) {

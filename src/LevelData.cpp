@@ -116,6 +116,7 @@ namespace dm {
                         case 22: o.detailColor = toInt(v); break;
                         case 24: o.zLayer = toInt(v); break;
                         case 25: o.zOrder = toInt(v); o.hasZOrder = true; break;
+                        case 121: o.noTouch = v == "1"; break;
                         case 32: legacyScale = toDouble(v, 1); break;
                         case 128: o.scaleX = toDouble(v, 1); hasScaleX = true; break;
                         case 129: o.scaleY = toDouble(v, 1); hasScaleY = true; break;

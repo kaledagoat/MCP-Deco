@@ -42,6 +42,7 @@ namespace dm {
             "scale_y": {"type": "number", "description": "Vertical scale; overrides scale."},
             "flip_x": {"type": "boolean"},
             "flip_y": {"type": "boolean"},
+            "no_touch": {"type": "boolean", "description": "No collision: lets solid blocks and spikes be used as decoration."},
             "color": {"type": "integer", "description": "Main color channel (1-999, or 1000 BG, 1001 G1, 1002 Line, 1004 Obj, 1009 G2, 1013 MG, 1014 MG2). Omit for the object's default."},
             "detail_color": {"type": "integer", "description": "Detail (second) color channel. Omit for the object's default."},
             "z_layer": {"type": "string", "enum": ["B5", "B4", "B3", "B2", "B1", "default", "T1", "T2", "T3", "T4"], "description": "B layers are behind the blocks, T layers in front."},

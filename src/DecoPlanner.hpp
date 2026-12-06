@@ -29,6 +29,7 @@ namespace dm {
         bool flipX = false, flipY = false;
         int color = 0, detailColor = 0, zLayer = 0, zOrder = 0;
         bool hasZOrder = false;
+        bool noTouch = false;
         std::vector<int> groups;
         PlaceSpec apply(int id, double x, double y, double rotation) const;
     };

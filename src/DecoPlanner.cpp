@@ -38,6 +38,7 @@ namespace dm {
         p.zLayer = zLayer;
         p.zOrder = zOrder;
         p.hasZOrder = hasZOrder;
+        p.noTouch = noTouch;
         p.groups = groups;
         return p;
     }

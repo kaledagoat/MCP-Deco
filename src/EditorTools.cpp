@@ -189,6 +189,7 @@ namespace dm {
             style.scaleY = numArg(args, "scale_y", scale);
             style.flipX = boolArg(args, "flip_x", false);
             style.flipY = boolArg(args, "flip_y", false);
+            style.noTouch = boolArg(args, "no_touch", false);
             style.color = intArg(args, "color", 0);
             style.detailColor = intArg(args, "detail_color", 0);
             if (args.contains("z_layer")) {

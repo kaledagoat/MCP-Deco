@@ -64,6 +64,7 @@ namespace dm {
             p.zLayer = o.zLayer;
             p.zOrder = o.zOrder;
             p.hasZOrder = o.hasZOrder;
+            p.noTouch = o.noTouch;
             return p;
         }
 
@@ -362,7 +363,7 @@ namespace dm {
             a.push(p.rot);
             a.push(round1(p.sx * 100) / 100);
             a.push(round1(p.sy * 100) / 100);
-            a.push((p.fx ? 1 : 0) | (p.fy ? 2 : 0) | (p.hasZOrder ? 4 : 0));
+            a.push((p.fx ? 1 : 0) | (p.fy ? 2 : 0) | (p.hasZOrder ? 4 : 0) | (p.noTouch ? 8 : 0));
             a.push(p.color);
             a.push(p.detail);
             a.push(p.zLayer);
@@ -382,6 +383,7 @@ namespace dm {
             p.fx = flags & 1;
             p.fy = flags & 2;
             p.hasZOrder = flags & 4;
+            p.noTouch = flags & 8;
             p.color = static_cast<int>(a[7].asInt().unwrapOr(0));
             p.detail = static_cast<int>(a[8].asInt().unwrapOr(0));
             p.zLayer = static_cast<int>(a[9].asInt().unwrapOr(0));
@@ -468,7 +470,7 @@ namespace dm {
         std::vector<Rect> solidRects;
         for (auto const& o : level.objects) {
             auto const& in = info[o.id];
-            if (in.kind != Kind::Solid) continue;
+            if (in.kind != Kind::Solid || o.noTouch) continue;
             double w = in.w * std::fabs(o.scaleX), h = in.h * std::fabs(o.scaleY);
             double r = norm360(o.rotation);
             if (std::fabs(r - 90) < 1 || std::fabs(r - 270) < 1) std::swap(w, h);
@@ -492,7 +494,9 @@ namespace dm {
         };
 
         for (auto const& o : level.objects) {
-            if (info[o.id].kind != Kind::Deco) continue;
+            auto const k = info[o.id].kind;
+            bool const asDeco = k == Kind::Deco || (o.noTouch && (k == Kind::Solid || k == Kind::Hazard));
+            if (!asDeco) continue;
             int const cx = cellOf(o.x), cy = cellOf(o.y);
             double const dx = o.x - centerOf(cx), dy = o.y - centerOf(cy);
 
@@ -945,6 +949,7 @@ namespace dm {
                 spec.zLayer = p.zLayer;
                 spec.zOrder = p.zOrder;
                 spec.hasZOrder = p.hasZOrder;
+                spec.noTouch = p.noTouch;
                 if (p.color) res.channels.insert(p.color);
                 if (p.detail) res.channels.insert(p.detail);
                 res.specs.push_back(std::move(spec));
