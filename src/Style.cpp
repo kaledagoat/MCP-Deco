@@ -1663,6 +1663,35 @@ namespace dm {
             }
         }
 
+        // Spikes in the details get the player's "spike" glow on themselves (turned, flipped and scaled with them).
+        if (glowLayer && o.isSpike) {
+            if (auto g = o.userGlows.find("spike"); g != o.userGlows.end()) {
+                auto const& p = g->second;
+                size_t const n = res.specs.size();
+                for (size_t i = 0; i < n; ++i) {
+                    if (res.roleOf[i] != 1 || !o.isSpike(res.specs[i].id)) continue;
+                    auto const sp = res.specs[i];
+                    double const r = sp.rotation * 3.14159265358979 / 180.0;
+                    double const u = (sp.flipX ? -p.u : p.u) * sp.scaleX, v = (sp.flipY ? -p.v : p.v) * sp.scaleY;
+                    PlaceSpec spec;
+                    spec.id = p.id;
+                    spec.x = sp.x + u * std::cos(r) + v * std::sin(r);
+                    spec.y = sp.y - u * std::sin(r) + v * std::cos(r);
+                    spec.rotation = norm360(sp.rotation + p.rot);
+                    spec.scaleX = p.sx * sp.scaleX;
+                    spec.scaleY = p.sy * sp.scaleY;
+                    spec.flipX = sp.flipX != p.fx;
+                    spec.flipY = sp.flipY != p.fy;
+                    spec.color = p.color;
+                    res.specs.push_back(spec);
+                    res.styleOf.push_back(res.styleOf[i]);
+                    res.roleOf.push_back(3);
+                    res.glowsPlaced++;
+                    res.glowOf["spike"] = p.id;
+                }
+            }
+        }
+
         // Layers: fill, outlines, details, glow - and only glow outside the structure. Outlines and details sit on
         // the grid: positions on o.snapStep, rotations on 90 degrees.
         if (o.layered && o.pieceKind) {

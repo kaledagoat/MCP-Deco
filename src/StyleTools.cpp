@@ -829,6 +829,11 @@ namespace dm {
             if (f.find("outline") != std::string::npos || f.find("line") != std::string::npos) return 1;
             return 0;
         };
+        o.isSpike = [](int id) {
+            auto f = spriteOf(id);
+            for (auto& c : f) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+            return f.find("spike") != std::string::npos || f.find("thorn") != std::string::npos;
+        };
         o.fill = part("fill", true);
         // The player's own fill pieces (styles/fills.json) and glow pieces per part (styles/glows.json)
         auto readPieces = [&](char const* file, std::map<std::string, MotifPiece>& into) {
@@ -1089,6 +1094,12 @@ namespace dm {
                 if (score > accentScore + 1) {
                     accentScore = score;
                     accent = ch;
+                }
+            }
+            // Glow pieces without a colour (the player's glows.json) take the accent too.
+            if (accent) {
+                for (size_t i = 0; i < specs.size(); ++i) {
+                    if (roles[i] == 3 && !specs[i].color) specs[i].color = accent;
                 }
             }
             if (darkScene && accent && accentScore >= 100) {

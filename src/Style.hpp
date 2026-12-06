@@ -133,6 +133,7 @@ namespace dm {
         bool layered = true;
         std::function<int(int id)> pieceKind;
         std::map<std::string, MotifPiece> userGlows;
+        std::function<bool(int id)> isSpike; // details that get the "spike" glow (glows.json) on themselves
         double snapStep = 7.5; // outlines and details: positions on this grid, rotations on 90 degrees
         uint32_t seed = 1;
         Rect area;              // where background patches may go
