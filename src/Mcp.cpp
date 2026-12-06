@@ -281,6 +281,7 @@ namespace dm {
                 "on_blocks": {"type": "boolean", "description": "Pieces on the blocks' faces (default false)."},
                 "background": {"type": "boolean", "description": "Background pieces in empty space around them (default true)."},
                 "beams": {"type": "boolean", "description": "Layered: thin vertical light lines behind the structure (B2), as tall as it (default true)."},
+                "inside": {"type": "boolean", "description": "With a reference: its details inside the body (lines, bars, small pieces), laid into this body (default true)."},
                 "fill": {"type": "boolean", "description": "First fill every block and slope with the style's fill piece so the structure is one solid mass, then add the details on top (default true)."},
                 "slopes": {"type": "boolean", "description": "Slopes and other solids that aren't whole blocks (half blocks, thin platforms), each with motifs learned around solids of the same shape, turned and flipped to match (default true)."}
               }},
@@ -320,6 +321,7 @@ namespace dm {
                 "on_blocks": {"type": "boolean", "description": "Pieces on the blocks' faces (default false)."},
                 "background": {"type": "boolean", "description": "Background pieces in empty space around them (default true)."},
                 "beams": {"type": "boolean", "description": "Layered: thin vertical light lines behind the structure (B2), as tall as it (default true)."},
+                "inside": {"type": "boolean", "description": "With a reference: its details inside the body (lines, bars, small pieces), laid into this body (default true)."},
                 "fill": {"type": "boolean", "description": "First fill every block and slope with the style's fill piece so the structure is one solid mass, then add the details on top (default true)."},
                 "slopes": {"type": "boolean", "description": "Slopes and other solids that aren't whole blocks (half blocks, thin platforms), each with motifs learned around solids of the same shape, turned and flipped to match (default true)."}
               }},
