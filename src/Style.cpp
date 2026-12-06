@@ -1122,6 +1122,24 @@ namespace dm {
         std::uniform_real_distribution<double> unit(0, 1);
         double const density = std::clamp(o.density, 0.0, 3.0);
 
+        // Consistent: each part gets one motif for the whole target (every top edge alike, each slope shape alike,
+        // mirrored slopes mirrored), and is decorated everywhere or not at all, the way a creator treats a
+        // structure. Otherwise every anchor rolls its own motif and its own chance to stay bare.
+        std::map<std::string, Picked> chosen;
+        std::map<std::string, bool> partOn;
+        auto choose = [&](std::string const& part, Pool const& pool) -> Picked {
+            if (!o.consistent) {
+                if (unit(rng) >= std::min(1.0, pool.rate * density)) return {};
+                return pool.pick(rng);
+            }
+            auto on = partOn.find(part);
+            if (on == partOn.end()) on = partOn.emplace(part, pool.rate * density >= 0.2).first;
+            if (!on->second) return {};
+            auto it = chosen.find(part);
+            if (it == chosen.end()) it = chosen.emplace(part, pool.pick(rng)).first;
+            return it->second;
+        };
+
         auto stamp = [&](Picked const& picked, double ax, double ay, Frame const& f) {
             for (auto const& p : picked.motif->pieces) {
                 if (res.specs.size() >= o.limit) {
@@ -1168,8 +1186,7 @@ namespace dm {
                     if (!exposed(cx, cy) || exposed(cx - tx, cy - ty)) continue;
                     std::vector<std::pair<int, int>> run;
                     for (int x = cx, y = cy; exposed(x, y); x += tx, y += ty) run.push_back({ x, y });
-                    if (unit(rng) >= std::min(1.0, pools[s].rate * density)) continue;
-                    auto m = pools[s].pick(rng);
+                    auto m = choose(s == 0 ? "top" : s == 2 ? "bottom" : "side", pools[s]);
                     if (!m) continue;
                     for (size_t i = 0; i < run.size(); i += static_cast<size_t>(m->span)) {
                         auto [ex, ey] = run[i];
@@ -1186,8 +1203,7 @@ namespace dm {
                 for (int c = 0; c < 4; ++c) {
                     int ex = kCornerDir[c][0], ey = kCornerDir[c][1];
                     if (solids.has(cx + ex, cy) || solids.has(cx, cy + ey) || solids.has(cx + ex, cy + ey)) continue;
-                    if (unit(rng) >= std::min(1.0, pool.rate * density)) continue;
-                    auto m = pool.pick(rng);
+                    auto m = choose("corner", pool);
                     if (!m) continue;
                     stamp(m, centerOf(cx) + ex * kHalf, centerOf(cy) + ey * kHalf, kFrames[c]);
                     res.cornersDecorated++;
@@ -1200,8 +1216,7 @@ namespace dm {
             CellSet covered;
             for (auto const& [cx, cy] : cells) {
                 if (covered.has(cx, cy)) continue;
-                if (unit(rng) >= std::min(1.0, pool.rate * density)) continue;
-                auto m = pool.pick(rng);
+                auto m = choose("on_blocks", pool);
                 if (!m) continue;
                 stamp(m, centerOf(cx), centerOf(cy), kFrames[0]);
                 for (int i = 0; i < m->span; ++i) covered.add(cx + i, cy);
@@ -1238,8 +1253,7 @@ namespace dm {
                     res.shapesWithoutMotifs.insert(a.shape);
                     continue;
                 }
-                if (unit(rng) >= std::min(1.0, pool.rate * density)) continue;
-                auto m = pool.pick(rng);
+                auto m = choose("shape " + a.shape, pool);
                 if (!m) continue;
                 for (auto const& p : m->pieces) {
                     if (res.specs.size() >= o.limit) {

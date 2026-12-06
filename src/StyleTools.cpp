@@ -816,6 +816,7 @@ namespace dm {
         o.background = part("background", true);
         o.shapes = part("slopes", true);
         o.density = std::clamp(numArg(args, "density", 1.0), 0.05, 3.0);
+        o.consistent = boolArg(args, "consistent", true);
         o.seed = static_cast<uint32_t>(intArg(args, "seed", static_cast<int>(std::random_device {}() & 0x7fffffff)));
         o.area = bg;
         o.limit = static_cast<size_t>(std::clamp(intArg(args, "limit", static_cast<int>(kDefaultLimit)), 1, static_cast<int>(kMaxLimit)));

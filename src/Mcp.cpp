@@ -272,6 +272,7 @@ namespace dm {
                 "slopes": {"type": "boolean", "description": "Slopes and other solids that aren't whole blocks (half blocks, thin platforms), each with motifs learned around solids of the same shape, turned and flipped to match (default true)."}
               }},
               "density": {"type": "number", "description": "How much to decorate: 1 = as much as the creators did, 0.5 = half, up to 3."},
+              "consistent": {"type": "boolean", "description": "One motif per part across the target, every top edge alike, each slope shape alike (default true). false: every edge picks its own."},
               "seed": {"type": "integer", "description": "Random seed; the same seed gives the same result. Default: random (the answer says which)."},
               "limit": {"type": "integer", "description": "Most objects to place (default 2000, at most 4000)."},
               "palette": {"type": "string", "enum": ["import", "keep", "none"], "description": "import (default): bring the styles' colours in; keep: use the styles' channel numbers as they are; none: objects' default colours."},

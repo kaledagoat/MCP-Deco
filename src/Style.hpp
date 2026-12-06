@@ -114,6 +114,7 @@ namespace dm {
     struct ApplyOptions {
         bool edges = true, corners = true, interior = false, background = true, shapes = true;
         double density = 1.0;   // scales how much gets decorated (1 = as much as the creator did)
+        bool consistent = true; // one motif per part (top, sides, bottom, corners, each shape) across the target
         uint32_t seed = 1;
         Rect area;              // where background patches may go
         size_t limit = 3000;
