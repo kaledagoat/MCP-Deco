@@ -1677,6 +1677,12 @@ namespace dm {
                         p.push_back({ mx + 17 * s * std::cos(a), my + 17 * s * std::sin(a) });
                     }
                     path(p, true);
+                } else if (name == "cheek_marks") {
+                    // two short slanted lines under each eye's outer side (left; the mirror makes the right)
+                    for (double k : { 0.0, 4.0 }) {
+                        seg(x0 + 26 * s + k * s, my - 14 * s + k * 0, x0 + 32 * s + k * s, my - 20 * s);
+                        seg(x1 - 26 * s - k * s, my - 14 * s, x1 - 32 * s - k * s, my - 20 * s);
+                    }
                 } else if (name == "nose") {
                     path({ { mx - 7 * s, my - 14 * s }, { mx, my - 19 * s }, { mx + 7 * s, my - 14 * s } }, false);
                 } else if (name == "forehead") {
