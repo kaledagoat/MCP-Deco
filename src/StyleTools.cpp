@@ -1372,7 +1372,9 @@ namespace dm {
             // (40%), details (65%), glow (additive), beams (18%) and the inset rings' light edge (15%); the fill keeps
             // its dark colour. Pulsing the base channel recolours the whole piece.
             bool familyDone = false;
-            if (boolArg(args, "color_family", true) && accent && accentScore >= 20) {
+            // The brief's base colour makes the family even when the style's own pieces are near-black (GRIEF).
+            bool const briefBase = brief["colors"].isObject() && brief["colors"]["base"].isString();
+            if (boolArg(args, "color_family", true) && ((accent && accentScore >= 20) || briefBase)) {
                 auto used = usedChannels(editor);
                 for (auto const& sp : specs) used.insert(sp.color);
                 auto freeChannel = [&]() {
@@ -1385,7 +1387,7 @@ namespace dm {
                     return 0;
                 };
                 // The accent at full brightness (the hue the style glows in), so the family reads on a dark scene.
-                Rgb a = colorOf(accent);
+                Rgb a = accent ? colorOf(accent) : Rgb {};
                 if (int const top = std::max({ a.r, a.g, a.b }); top > 0 && top < 255) {
                     a.r = a.r * 255 / top;
                     a.g = a.g * 255 / top;
