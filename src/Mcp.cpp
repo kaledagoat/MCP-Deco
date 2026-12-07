@@ -218,6 +218,12 @@ namespace dm {
             }}
           },
           {
+            "name": "open_level",
+            "title": "Open a level",
+            "description": "Opens one of the player's created levels in the editor by name (close spellings: a unique part of the name). Call it twice: the first call goes to the level's page, the second enters the editor. No name: lists the created levels. With the editor open it refuses unless save_current is true (saves the open level, then leaves) - only pass that when the player says so.",
+            "inputSchema": {"type": "object", "properties": {"name": {"type": "string"}, "save_current": {"type": "boolean", "description": "Save the level open in the editor and leave it (default false)."}}}
+          },
+          {
             "name": "undo",
             "title": "Undo",
             "description": "Undo the editor's last action (like Ctrl+Z).",

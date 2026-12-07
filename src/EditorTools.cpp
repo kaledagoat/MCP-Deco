@@ -1037,6 +1037,80 @@ namespace dm {
             return ok(out);
         }
 
+        // Opens one of the player's own (created) levels in the editor, by name. Two steps, because the game moves
+        // between screens with transitions: the first call goes to the level's page, the next one (on that page)
+        // enters the editor. With the editor already open it leaves only when told how: save_current true saves that
+        // level first (the player's call); otherwise it refuses, so nothing unsaved is ever thrown away.
+        ToolResult openLevelTool(matjson::Value const& args) {
+            auto low = [](std::string s) {
+                for (auto& c : s) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+                return s;
+            };
+            auto const want = low(strArg(args, "name", ""));
+            auto out = matjson::Value::object();
+            if (auto editor = LevelEditorLayer::get()) {
+                std::string current = editor->m_level ? std::string(editor->m_level->m_levelName) : "";
+                if (!want.empty() && low(current) == want) {
+                    out["opened"] = current;
+                    out["note"] = "That level is already open in the editor.";
+                    return ok(out);
+                }
+                if (!boolArg(args, "save_current", false)) {
+                    return fail(fmt::format("The editor has \"{}\" open. Leaving it needs the player's say: save_current true saves it "
+                        "and exits (or they exit it themselves), then call open_level again.", current));
+                }
+                if (editor->m_playbackMode != PlaybackMode::Not) return fail("A playtest is running in the editor; stop it first.");
+                auto pause = EditorPauseLayer::create(editor);
+                pause->onSaveAndExit(nullptr);
+                out["saved_and_left"] = current;
+                out["next"] = "Call open_level again in a second or two (the game is moving to the level's page).";
+                return ok(out);
+            }
+            auto llm = LocalLevelManager::get();
+            if (!llm || !llm->m_localLevels) return fail("The game's created levels aren't loaded yet.");
+            std::vector<GJGameLevel*> levels;
+            for (auto level : CCArrayExt<GJGameLevel*>(llm->m_localLevels)) {
+                if (level) levels.push_back(level);
+            }
+            if (want.empty()) {
+                auto names = matjson::Value::array();
+                for (auto level : levels) names.push(std::string(level->m_levelName));
+                out["levels"] = names;
+                return ok(out);
+            }
+            GJGameLevel* found = nullptr;
+            for (auto level : levels) {
+                if (low(std::string(level->m_levelName)) == want) { found = level; break; }
+            }
+            if (!found) {
+                std::vector<GJGameLevel*> partial;
+                for (auto level : levels) {
+                    if (low(std::string(level->m_levelName)).find(want) != std::string::npos) partial.push_back(level);
+                }
+                if (partial.size() == 1) found = partial[0];
+                else {
+                    auto names = matjson::Value::array();
+                    for (auto level : partial.empty() ? levels : partial) names.push(std::string(level->m_levelName));
+                    out["error"] = partial.empty() ? "No created level with that name." : "More than one level matches; give the full name.";
+                    out["levels"] = names;
+                    return ToolResult { out.dump(), true };
+                }
+            }
+            auto scene = CCDirector::get()->getRunningScene();
+            if (scene) {
+                if (auto page = scene->getChildByType<EditLevelLayer>(0); page && page->m_level == found) {
+                    page->onEdit(nullptr);
+                    out["opened"] = std::string(found->m_levelName);
+                    out["note"] = "Entering the editor (wait a second before using the other tools).";
+                    return ok(out);
+                }
+            }
+            CCDirector::get()->replaceScene(CCTransitionFade::create(0.5f, EditLevelLayer::scene(found)));
+            out["page"] = std::string(found->m_levelName);
+            out["next"] = "On the level's page now: call open_level again with the same name to enter the editor.";
+            return ok(out);
+        }
+
         ToolResult undoTool(matjson::Value const&) {
             std::string error;
             auto editor = editorFor(true, error);
@@ -1069,6 +1143,7 @@ namespace dm {
             if (name == "learn_reference") return learnReferenceTool(args);
             if (name == "open_styles_folder") return openStylesFolderTool(args);
             if (name == "make_background") return makeBackgroundTool(args);
+            if (name == "open_level") return openLevelTool(args);
             return fail("unknown tool " + name);
         }
     }
