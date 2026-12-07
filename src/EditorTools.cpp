@@ -921,6 +921,73 @@ namespace dm {
             return ok(out);
         }
 
+        // Moves objects from some colour channels to others (main and detail colour), so colour families can be merged
+        // and channels freed. Each changed object is rebuilt from its own save string with the new channel (groups,
+        // layers and every other setting kept), then the old one is removed.
+        ToolResult recolorObjectsTool(matjson::Value const& args) {
+            std::string error;
+            auto editor = editorFor(true, error);
+            if (!editor) return fail(error);
+            std::map<std::string, std::string> remap;
+            if (args["map"].isObject()) {
+                for (auto const& [k, v] : args["map"]) {
+                    auto const to = v.asInt();
+                    if (!to) continue;
+                    remap[std::to_string(std::atoi(k.c_str()))] = std::to_string(to.unwrap());
+                }
+            }
+            if (remap.empty()) return fail("map: give {\"old channel\": new channel, ...}");
+            std::vector<GameObject*> pool;
+            if (args["uids"].isArray()) pool = objectsByUid(editor, args["uids"]);
+            else
+                for (auto obj : CCArrayExt<GameObject*>(editor->m_objects)) pool.push_back(obj);
+            std::string text;
+            auto old = CCArray::create();
+            int changed = 0;
+            for (auto obj : pool) {
+                if (!obj) continue;
+                auto kv = parseObjectString(obj->getSaveString(editor));
+                bool hit = false;
+                for (int key : { 21, 22 }) {
+                    if (auto it = kv.find(key); it != kv.end()) {
+                        auto const ch = std::to_string(std::atoi(it->second.c_str()));
+                        if (auto m = remap.find(ch); m != remap.end()) {
+                            it->second = m->second;
+                            hit = true;
+                        }
+                    }
+                }
+                if (!hit) continue;
+                for (auto const& [k, v] : kv) text += fmt::format("{},{},", k, v);
+                if (!text.empty() && text.back() == ',') text.pop_back();
+                text += ';';
+                old->addObject(obj);
+                ++changed;
+            }
+            auto out = matjson::Value::object();
+            out["changed"] = changed;
+            if (!changed) return ok(out);
+            auto created = editor->createObjectsFromString(text, true, false);
+            if (!created || static_cast<int>(created->count()) != changed) {
+                if (created && created->count()) {
+                    auto ui = editor->m_editorUI;
+                    ui->deselectAll();
+                    ui->selectObjects(created, true);
+                    ui->onDeleteSelected(nullptr);
+                }
+                return fail("The game didn't rebuild every object (object limit?); nothing changed");
+            }
+            editor->addToUndoList(UndoObject::createWithArray(created, UndoCommand::Paste), false);
+            auto ui = editor->m_editorUI;
+            ui->deselectAll();
+            ui->selectObjects(old, true);
+            ui->onDeleteSelected(nullptr);
+            ui->deselectAll();
+            ui->updateButtons();
+            out["note"] = "Objects were rebuilt with the new channels (new uids); two undo steps.";
+            return ok(out);
+        }
+
         ToolResult undoTool(matjson::Value const&) {
             std::string error;
             auto editor = editorFor(true, error);
@@ -944,6 +1011,7 @@ namespace dm {
             if (name == "delete_objects") return deleteObjects(args);
             if (name == "select_objects") return selectObjectsTool(args);
             if (name == "set_hidden") return setHiddenTool(args);
+            if (name == "recolor_objects") return recolorObjectsTool(args);
             if (name == "undo") return undoTool(args);
             if (name == "get_style") return getStyleTool(args);
             if (name == "decorate_with_style") return decorateWithStyleTool(args);
