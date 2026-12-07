@@ -1272,7 +1272,9 @@ namespace dm {
                 return pool.pick(rng);
             }
             auto on = partOn.find(part);
-            if (on == partOn.end()) on = partOn.emplace(part, pool.rate * density >= 0.2).first;
+            // slopes always get their pieces when the reference wants their glow inside (it comes with them)
+            bool const forceSlope = !o.glowInside.empty() && part.rfind("slope", 0) == 0;
+            if (on == partOn.end()) on = partOn.emplace(part, forceSlope || pool.rate * density >= 0.2).first;
             if (!on->second) return {};
             auto it = chosen.find(part);
             if (it == chosen.end()) it = chosen.emplace(part, pool.pick(rng)).first;
