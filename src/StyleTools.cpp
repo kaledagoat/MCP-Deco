@@ -1133,7 +1133,7 @@ namespace dm {
                         MotifPiece mp = pieceOf(f);
                         if (mp.id <= 0) continue;
                         auto const tint = f["tint"].asString().unwrapOr("accent");
-                        mp.color = tint == "glow" ? 2 : tint == "hot" ? 3 : tint == "white" ? 4 : tint == "own" ? 5 : 1;
+                        mp.color = tint == "glow" ? 2 : tint == "hot" ? 3 : tint == "white" ? 4 : tint == "own" ? 5 : tint == "fill" ? 6 : tint == "pink" ? 7 : 1;
                         mp.detail = 0;
                         pieces.push_back(mp);
                     }
@@ -1513,7 +1513,7 @@ namespace dm {
                             fillChannel = f;
                         }
                     }
-                    int whiteCh = 0;
+                    int whiteCh = 0, pinkCh = 0;
                     for (size_t i = 0; i < specs.size(); ++i) {
                         auto& sp = specs[i];
                         sp.detailColor = 0;
@@ -1544,6 +1544,14 @@ namespace dm {
                             break;
                         }
                         case 20: sp.color = 0; break; // layout unit: the piece's own colour (pink spikes)
+                        case 21: { // layout unit: pink (the water's little spikes), its own channel made on first use
+                            if (!pinkCh) {
+                                pinkCh = freeChannel();
+                                if (pinkCh) setColor(editor, pinkCh, hexToColor(bc["pink"].asString().unwrapOr("#FF6FC8"), { 255, 111, 200 }), false, 1.0f, 0, "pink (spikes)");
+                            }
+                            sp.color = pinkCh;
+                            break;
+                        }
                         case 11: sp.color = o.pieceKind(sp.id) == 2 ? glow : o.pieceKind(sp.id) == 1 ? outline : detail; break;
                         default: break;
                         }

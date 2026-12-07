@@ -1836,7 +1836,7 @@ namespace dm {
                     c.noTouch = true;
                     res.specs.push_back(c);
                     res.styleOf.push_back(0);
-                    res.roleOf.push_back(p.color == 2 ? 3 : p.color == 3 ? 9 : p.color == 4 ? 19 : p.color == 5 ? 20 : 15);
+                    res.roleOf.push_back(p.color == 2 ? 3 : p.color == 3 ? 9 : p.color == 4 ? 19 : p.color == 5 ? 20 : p.color == 6 ? 17 : p.color == 7 ? 21 : 15);
                 }
             };
             auto rowSpan = [&](std::set<std::pair<int, int>> const& s, int y, int& l, int& r) {
