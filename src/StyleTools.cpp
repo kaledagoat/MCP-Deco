@@ -1121,6 +1121,26 @@ namespace dm {
                 o.inside.push_back(det);
             }
         }
+        // Layout by rules, with the creator's single ornaments as units.
+        if (reference && (*reference)["layout"].isString()) {
+            o.layout = (*reference)["layout"].asString().unwrapOr("");
+            if ((*reference)["units"].isObject()) {
+                for (auto const& u : (*reference)["units"]) {
+                    auto key = u.getKey();
+                    if (!key || !u.isArray()) continue;
+                    std::vector<MotifPiece> pieces;
+                    for (auto const& f : u) {
+                        MotifPiece mp = pieceOf(f);
+                        if (mp.id <= 0) continue;
+                        auto const tint = f["tint"].asString().unwrapOr("accent");
+                        mp.color = tint == "glow" ? 2 : tint == "hot" ? 3 : tint == "white" ? 4 : tint == "own" ? 5 : 1;
+                        mp.detail = 0;
+                        pieces.push_back(mp);
+                    }
+                    o.units[*key] = pieces;
+                }
+            }
+        }
         // Ornament templates from the reference (the creator's real pieces for each ornament).
         if (reference && part("ornaments", true) && (*reference)["ornaments"].isArray()) {
             for (auto const& d : (*reference)["ornaments"]) {
@@ -1493,6 +1513,7 @@ namespace dm {
                             fillChannel = f;
                         }
                     }
+                    int whiteCh = 0;
                     for (size_t i = 0; i < specs.size(); ++i) {
                         auto& sp = specs[i];
                         sp.detailColor = 0;
@@ -1514,9 +1535,21 @@ namespace dm {
                         case 16: sp.color = hot; break;    // ornament template: second accent
                         case 17: sp.color = fillChannel; break; // ornament template: fill
                         case 18: sp.color = beam; break; // ornament template: accent texture behind (dimmed copy)
+                        case 19: { // layout unit: white (foam), its own channel made on first use
+                            if (!whiteCh) {
+                                whiteCh = freeChannel();
+                                if (whiteCh) setColor(editor, whiteCh, hexToColor(bc["white"].asString().unwrapOr("#F2FBFF"), { 242, 251, 255 }), false, 1.0f, 0, "white (foam)");
+                            }
+                            sp.color = whiteCh;
+                            break;
+                        }
+                        case 20: sp.color = 0; break; // layout unit: the piece's own colour (pink spikes)
                         case 11: sp.color = o.pieceKind(sp.id) == 2 ? glow : o.pieceKind(sp.id) == 1 ? outline : detail; break;
                         default: break;
                         }
+                        // the hot colour through the objects' own HSV (colors.hot_hsv "h a s a v a sAdd a vAdd")
+                        if ((roles[i] == 9 || roles[i] == 14 || roles[i] == 16) && bc["hot_hsv"].isString())
+                            sp.keys.push_back({ 41, "1" }), sp.keys.push_back({ 43, bc["hot_hsv"].asString().unwrapOr("") });
                     }
                     auto v = matjson::Value::object();
                     v["base"] = base;

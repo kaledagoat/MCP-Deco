@@ -173,6 +173,12 @@ namespace dm {
             std::vector<MotifPiece> pieces;
         };
         std::vector<Ornament> ornaments;
+        // Layout by rules (reference "layout": "sections"): the creator's single ornaments ("units", u/v from the unit's
+        // centre, color = tint 1 accent, 2 glow, 3 hot, 4 white, 5 own colour) placed per section of the body - a navy
+        // part (chevrons on both walls evenly spaced, a crystal framed by crescents, stars, a dot row, glow) and a water
+        // part (tiles, foam on top, spikes below, bubbles, a fish, glow, a seam where they meet).
+        std::string layout;
+        std::map<std::string, std::vector<MotifPiece>> units;
         // Flat line shapes drawn on the body with 3D-line pieces (not 3D): mouth, core_frame, nose, forehead,
         // corner_brackets, corner_cuts. Sized to the body; mirrored with it.
         std::vector<std::string> drawShapes;

@@ -1795,6 +1795,136 @@ namespace dm {
             }
         }
 
+        // Layout by rules ("sections"): the creator's single ornaments, placed per section so everything is spaced and
+        // flows (built from the hand version the player liked on tsunami day).
+        if (glowLayer && o.layout == "sections" && !o.units.empty() && !cells.empty()) {
+            std::set<std::pair<int, int>> all(cells.begin(), cells.end());
+            int minX = 1 << 30, maxX = -(1 << 30), minY = 1 << 30, maxY = -(1 << 30);
+            for (auto const& [cx, cy] : all) {
+                minX = std::min(minX, cx), maxX = std::max(maxX, cx), minY = std::min(minY, cy), maxY = std::max(maxY, cy);
+            }
+            int const rows = maxY - minY + 1;
+            // water: the bottom half of the rows, without each row's leftmost cell (that column stays navy for the
+            // chevrons); only when the body is at least 2 wide and 2 tall
+            std::set<std::pair<int, int>> water, navy;
+            if (rows >= 2 && maxX > minX) {
+                int const h = std::max(1, rows / 2);
+                for (int y = minY; y < minY + h; ++y) {
+                    int left = 1 << 30;
+                    for (auto const& [cx, cy] : all) if (cy == y) left = std::min(left, cx);
+                    for (auto const& [cx, cy] : all) if (cy == y && cx != left) water.insert({ cx, cy });
+                }
+            }
+            for (auto const& c : all) if (!water.count(c)) navy.insert(c);
+            auto unit = [&](char const* name, double cx, double cy, bool mirror = false, double k = 1.0) {
+                auto it = o.units.find(name);
+                if (it == o.units.end()) return;
+                for (auto const& p : it->second) {
+                    if (res.specs.size() >= o.limit) return;
+                    PlaceSpec c;
+                    c.id = p.id;
+                    c.x = cx + (mirror ? -p.u : p.u) * k;
+                    c.y = cy + p.v * k;
+                    c.rotation = norm360(mirror ? -p.rot : p.rot);
+                    c.scaleX = std::round(p.sx * k * 1000) / 1000;
+                    c.scaleY = std::round(p.sy * k * 1000) / 1000;
+                    c.flipX = mirror ? !p.fx : p.fx;
+                    c.flipY = p.fy;
+                    c.zLayer = p.zLayer;
+                    c.zOrder = p.zOrder;
+                    c.hasZOrder = p.hasZOrder;
+                    c.noTouch = true;
+                    res.specs.push_back(c);
+                    res.styleOf.push_back(0);
+                    res.roleOf.push_back(p.color == 2 ? 3 : p.color == 3 ? 9 : p.color == 4 ? 19 : p.color == 5 ? 20 : 15);
+                }
+            };
+            auto rowSpan = [&](std::set<std::pair<int, int>> const& s, int y, int& l, int& r) {
+                l = 1 << 30, r = -(1 << 30);
+                for (auto const& [cx, cy] : s) if (cy == y) l = std::min(l, cx), r = std::max(r, cx);
+                return l <= r;
+            };
+            if (!navy.empty()) {
+                int nMinY = 1 << 30, nMaxY = -(1 << 30);
+                for (auto const& [cx, cy] : navy) nMinY = std::min(nMinY, cy), nMaxY = std::max(nMaxY, cy);
+                // chevrons on both walls, evenly spaced: mirrored pairs where the part is 2+ wide (34 apart), a zigzag
+                // where it is one block wide (18 apart)
+                bool right = false;
+                for (double y = nMinY * kGrid + 12; y <= nMaxY * kGrid + kGrid - 10;) {
+                    int l, r;
+                    if (!rowSpan(navy, static_cast<int>(std::floor(y / kGrid)), l, r)) { y += 18; continue; }
+                    if (r > l) {
+                        unit("chevron", l * kGrid + 10, y);
+                        unit("chevron", r * kGrid + kGrid - 10, y, true);
+                        y += 34;
+                    } else {
+                        if (right) unit("chevron", l * kGrid + kGrid - 10, y, true);
+                        else unit("chevron", l * kGrid + 10, y);
+                        right = !right;
+                        y += 18;
+                    }
+                }
+                // the crystal (with crescents) in the middle of the widest run of navy rows
+                int bestW = 0, bestY0 = nMinY, bestY1 = nMinY, bestL = 0;
+                for (int y = nMinY; y <= nMaxY; ++y) {
+                    int l, r;
+                    if (!rowSpan(navy, y, l, r)) continue;
+                    int y1 = y, l2, r2;
+                    while (y1 + 1 <= nMaxY && rowSpan(navy, y1 + 1, l2, r2) && l2 == l && r2 == r) ++y1;
+                    if (r - l + 1 > bestW || (r - l + 1 == bestW && y1 - y > bestY1 - bestY0)) bestW = r - l + 1, bestY0 = y, bestY1 = y1, bestL = l;
+                    y = y1;
+                }
+                double const ccx = bestL * kGrid + bestW * kGrid / 2.0, ccy = (bestY0 + bestY1 + 1) * kGrid / 2.0;
+                unit("crystal", ccx, ccy);
+                unit("glow", ccx, ccy + 8, false, 0.9);
+                if (bestW >= 2) {
+                    unit("crescent", ccx - 16, ccy + 10);
+                    unit("crescent", ccx + 16, ccy + 10, true);
+                    unit("star", ccx + 10, ccy - 7, false, 0.4);
+                    unit("star", ccx + 9, bestY1 * kGrid + kGrid - 11, false, 0.55);
+                    for (int i = 0; i < 3; ++i) unit("dot", bestL * kGrid + 14 + 6 * i, bestY1 * kGrid + kGrid - 6);
+                }
+                // a glow down each one-block-wide run of navy
+                for (int x = minX; x <= maxX; ++x) {
+                    int y0 = -1, y1 = -1;
+                    for (int y = nMinY; y <= nMaxY + 1; ++y) {
+                        int l, r;
+                        bool narrow = navy.count({ x, y }) && rowSpan(navy, y, l, r) && l == r;
+                        if (narrow && y0 < 0) y0 = y;
+                        if (narrow) y1 = y;
+                        if ((!narrow || y == nMaxY + 1) && y0 >= 0) {
+                            double const h = (y1 - y0 + 1) * kGrid;
+                            if (h >= 2 * kGrid) unit("glow", x * kGrid + kGrid / 2.0, (y0 * kGrid + y1 * kGrid + kGrid) / 2.0, false, 0.6);
+                            y0 = -1;
+                        }
+                    }
+                }
+            }
+            if (!water.empty()) {
+                double sx = 0, sy = 0;
+                int wMaxX = -(1 << 30), wMinY = 1 << 30;
+                for (auto const& [cx, cy] : water) {
+                    double const x = cx * kGrid + kGrid / 2.0, y = cy * kGrid + kGrid / 2.0;
+                    sx += x, sy += y;
+                    wMaxX = std::max(wMaxX, cx), wMinY = std::min(wMinY, cy);
+                    unit("tile", x, y);
+                    if (!water.count({ cx, cy + 1 })) unit("foam", x, y);
+                    if (!water.count({ cx, cy - 1 })) unit("spikes", x, y);
+                    // two bubbles per cell, offset differently per cell so they don't line up
+                    int const s = ((cx * 7 + cy * 13) % 4 + 4) % 4;
+                    unit("bubble", x - 6 + s * 3, y - 7 + s, false, 0.5 + 0.05 * s);
+                    unit("bubble", x + 7 - s * 2, y + 5 - s, false, 0.35 + 0.03 * s);
+                    // the seam where water meets navy
+                    if (navy.count({ cx - 1, cy })) unit("seam_v", cx * kGrid + 0.5, y);
+                    if (navy.count({ cx, cy + 1 })) unit("seam_h", x, cy * kGrid + kGrid - 0.5);
+                }
+                double const wx = sx / water.size(), wy = sy / water.size();
+                unit("fish", wx + 2, wy - 2);
+                unit("glow", wx, wy, false, std::min(1.2, 0.5 + 0.15 * water.size()));
+                unit("crescent", wMaxX * kGrid + kGrid - 8, wMinY * kGrid + 10, false, 0.85);
+            }
+        }
+
         // Drawn shapes: straight lines made of the 3D-line piece 507 (a 30-unit line 4 units above its centre), turned
         // to each segment and stretched to its length, so any flat shape can be drawn edge by edge.
         if (glowLayer && !o.drawShapes.empty() && !cells.empty()) {
