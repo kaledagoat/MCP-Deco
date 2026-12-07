@@ -824,6 +824,11 @@ namespace dm {
             for (auto const& t : args["tags"]) {
                 auto const tag = lower(t.asString().unwrapOr(""));
                 if (tag == "injury") injury = true;
+                // what the player says it is: "monster" or "structure" (not a style tag)
+                if (tag == "monster" || tag == "structure") {
+                    args["what"] = tag;
+                    continue;
+                }
                 // a learned reference's name as the request word ("tsunami day"): use that reference, and its style tags
                 if (tag != "grief" && tag != "injury" && tag != "hell" && strArg(args, "reference", "").empty()) {
                     if (auto ref = loadReference(tag)) {
@@ -1121,6 +1126,7 @@ namespace dm {
                 o.inside.push_back(det);
             }
         }
+        if (auto what = strArg(args, "what", ""); what == "monster" || what == "structure") o.monster = what == "monster" ? 1 : 0;
         if (reference && (*reference)["edge_to_texture"].isArray()) {
             for (auto const& v : (*reference)["edge_to_texture"]) {
                 if (auto i = v.asInt()) o.edgeToTexture.insert(static_cast<int>(i.unwrap()));

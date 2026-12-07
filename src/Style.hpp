@@ -180,6 +180,8 @@ namespace dm {
         // Edge pieces the player wants as a texture instead (reference "edge_to_texture": ids): left off the edges and
         // laid inside every block as a faint four-way rosette (dimmed accent), behind the details.
         std::set<int> edgeToTexture;
+        // The player says what it is: 1 a monster, 0 a structure, -1 decide from the shape (a body with eyes = monster).
+        int monster = -1;
         std::string layout;
         std::map<std::string, std::vector<MotifPiece>> units;
         // Flat line shapes drawn on the body with 3D-line pieces (not 3D): mouth, core_frame, nose, forehead,

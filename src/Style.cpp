@@ -1609,7 +1609,8 @@ namespace dm {
         // Details inside the body from a reference, laid into this body's box (the mirror pass mirrors them).
         // Only on bodies of 3+ blocks: squeezed into one or two blocks a reference's inside details read as clutter.
         // A monster (a body with eyes) gets none of a reference's copied inside pieces: they read as clutter around the eyes.
-        bool const monster = std::any_of(anchors.begin(), anchors.end(), [&](ShapeAnchor const& a) { return !detailOfBlocks(a, solids) && isFeature(a); });
+        bool const monster = o.monster >= 0 ? o.monster == 1
+            : std::any_of(anchors.begin(), anchors.end(), [&](ShapeAnchor const& a) { return !detailOfBlocks(a, solids) && isFeature(a); });
         if (glowLayer && !o.inside.empty() && cells.size() >= 3 && !monster) {
             double x0 = 1e18, x1 = -1e18, y0 = 1e18, y1 = -1e18;
             for (auto const& [cx, cy] : cells) {
