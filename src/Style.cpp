@@ -1631,6 +1631,7 @@ namespace dm {
                 c.scaleY = d.piece.sy * hw;
                 c.flipX = d.piece.fx;
                 c.flipY = d.piece.fy;
+                c.noTouch = true; // decoration only: a reference's pit or spike piece must never collide or kill
                 // keep it inside the body: its reach (half its longest side) must stay within the body's box and on a
                 // block (a long line poking out past the walls is left out); glows may spill
                 if (!d.glow) {
