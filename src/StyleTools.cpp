@@ -1099,7 +1099,8 @@ namespace dm {
             }
         }
         o.beams = part("beams", true);
-        if (!boolArg(args, "inset", true)) o.insetDepths.clear();
+        if (!boolArg(args, "inset", true) || (reference && (*reference)["inset"].isBool() && !(*reference)["inset"].asBool().unwrapOr(true)))
+            o.insetDepths.clear();
         {
             std::string infoError;
             auto info = objectInfo(infoError, true);

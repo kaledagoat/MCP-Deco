@@ -1660,8 +1660,10 @@ namespace dm {
                 else if (p.zLayer == lDef || p.zLayer == 0) band = 2;
                 if (band < 0) return band; // T1..T4 stay where the creator put them
                 // GD draws additive (blending) pieces behind the normal pieces of their layer, whatever the z order:
-                // on B1 our fill would cover them, so the second-accent (glow) pieces go one layer up
-                c.zLayer = p.color == 2 ? lDef : lB1;
+                // under our fill and body they would not show, so the second-accent (glow) pieces go on T1, on top
+                int lT1 = 0;
+                zLayerFromName("T1", lT1);
+                c.zLayer = p.color == 2 ? lT1 : lB1;
                 c.zOrder = 10 + band * 30 + std::clamp(p.hasZOrder ? p.zOrder : 0, -20, 20) / 2 + 10;
                 c.hasZOrder = true;
                 return band;
