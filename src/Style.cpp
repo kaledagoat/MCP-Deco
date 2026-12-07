@@ -2667,6 +2667,11 @@ namespace dm {
                 }
                 else if (role == 3 || role == 9) {
                     spec.zLayer = t2;
+                    if (o.glowInside.count(spec.id)) {
+                        int t4 = 0;
+                        zLayerFromName("T4", t4);
+                        spec.zLayer = t4; // the slope glow sits above everything
+                    }
                     if (role == 9) {
                         spec.zOrder = 5; // the hot core over the coloured glow
                         spec.hasZOrder = true;
@@ -2696,6 +2701,9 @@ namespace dm {
                 }
                 else if (role == 1) {
                     if (o.glowInside.count(spec.id)) {
+                        continue; // the reference's slope glow (glow layer, every slope) replaces the style's copy
+                    }
+                    if (false) {
                         // move it 20 units into the body (along the slope's inner normal: down-right for a slope at
                         // rotation 0, through its flips and turn), then mirror it across its own line
                         double lx = 0.7071 * 20, ly = -0.7071 * 20;
