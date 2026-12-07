@@ -2638,6 +2638,7 @@ namespace dm {
                 s.zOrder = static_cast<int>(p["zo"].asInt().unwrapOr(0));
                 s.hasZOrder = true;
             }
+            s.noTouch = true; // background: never a hitbox, whatever the piece is
             s.color = channelFor(p["c"].asString().unwrapOr(""));
             s.detailColor = channelFor(p["d"].asString().unwrapOr(""));
             if (int g = intArg(args, "group", 0); g > 0) s.groups.push_back(g);
