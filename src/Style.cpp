@@ -1838,8 +1838,9 @@ namespace dm {
                     res.styleOf.push_back(0);
                     res.roleOf.push_back(12);
                 };
-                line(4, 5);   // the rim line
-                line(8.5, 10); // a shorter one deeper in
+                // full length, so the lines of slopes continuing along the same edge join without a gap
+                line(4, 0);   // the rim line
+                line(8.5, 0); // and one deeper in
                 // a small diamond in the inner (right-angle) corner, drawn with four short lines
                 double cx, cy;
                 toWorld(a, hw - 7, -hh + 7, cx, cy);
