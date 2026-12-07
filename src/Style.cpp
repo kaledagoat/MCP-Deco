@@ -2673,7 +2673,7 @@ namespace dm {
                         if (spec.color) out.channels.insert(spec.color);
                         out.specs.push_back(std::move(spec));
                         out.styleOf.push_back(res.styleOf[i]);
-                        out.roleOf.push_back(res.roleOf[i]);
+                        out.roleOf.push_back(3); // the glow colour: additive (blending)
                         continue;
                     }
                     int const kind = o.pieceKind(spec.id);
