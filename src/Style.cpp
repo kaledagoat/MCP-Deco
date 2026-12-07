@@ -2102,8 +2102,12 @@ namespace dm {
                             path({ { gx, dy + 4 * s }, { gx + 3 * s, dy }, { gx, dy - 3.5 * s }, { gx - 3 * s, dy } }, true);
                         }
                     } else if (name == "windows") {
+                        int windowsPut = 0;
                         for (auto const& [cx, cy] : cells) {
                             if ((cx == gateCx && cy == lowest) || inFeature(cx, cy)) continue;
+                            // toned down: windows on every other block (checkerboard), at most 8
+                            if (((cx + cy) % 2 + 2) % 2 != 0 || windowsPut >= 8) continue;
+                            ++windowsPut;
                             double const r = (cy == lowest ? 4 : 5) * s;
                             double const wx = centerOf(cx), wy = centerOf(cy) + (cy == lowest ? 1 : -2) * s;
                             auto p = arcPts(wx, wy, r, 0, 360, 10);
@@ -2425,7 +2429,13 @@ namespace dm {
                         for (int i = 0; i < static_cast<int>(styles.size()); ++i) {
                             if (auto f = styles[i]->shapes.find(a.shape); f != styles[i]->shapes.end()) sets.push_back({ &f->second, i });
                         }
-                        it = perShape.emplace(a.shape, glowFor(a.shape, sets, false)).first;
+                        // a slope the player's glows don't name gets their small inside slope glow, not a style's big one
+                        auto g = glowFor(a.shape, sets, false);
+                        if (!o.userGlows.count(a.shape) && a.shape.rfind("slope", 0) == 0) {
+                            if (auto u = o.userGlows.find("slope 30x30"); u != o.userGlows.end())
+                                g = u->second.empty() ? std::nullopt : std::optional<GlowSet>(GlowSet { u->second, 0 });
+                        }
+                        it = perShape.emplace(a.shape, g).first;
                         if (it->second) res.glowOf[a.shape] = it->second->pieces[0].id;
                     }
                     if (!it->second) continue;
@@ -2599,6 +2609,7 @@ namespace dm {
                 for (auto const& [cx, cy] : cells) {
                     // a monster gets only a few, spread out (every third block, at most 4); otherwise up to 24
                     if (monster && (((cx + cy) % 3 + 3) % 3 != 0 || n >= 4)) continue;
+                    if (!monster && ((cx + cy) % 2 + 2) % 2 != 0) continue; // structures: every other block
                     if (++n > 24) break;
                     for (int r = 0; r < 360; r += 90) {
                         double const a = r * 3.14159265358979 / 180.0;
