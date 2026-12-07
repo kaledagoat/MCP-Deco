@@ -1812,15 +1812,52 @@ namespace dm {
         // sloped edge (a carved rim, like the body's frame) and a small diamond in its inner corner. A GD slope at
         // rotation 0 is solid below-right of the line from its bottom-left to its top-right corner.
         if (glowLayer) {
+            // every slope's sloped edge in world terms, to know at each end whether the edge goes on straight (the next
+            // slope continues it: the lines run to the end and join) or turns (the lines stop where they meet)
+            struct Hyp { double x0, y0, x1, y1; };
+            std::vector<Hyp> hyps;
+            for (auto const& b : anchors) {
+                if (b.shape.rfind("slope", 0) != 0 || detailOfBlocks(b, solids)) continue;
+                Hyp h;
+                toWorld(b, -b.hw, -b.hh, h.x0, h.y0);
+                toWorld(b, b.hw, b.hh, h.x1, h.y1);
+                hyps.push_back(h);
+            }
+            auto continues = [&](double ex, double ey, double dx, double dy) {
+                double const l = std::hypot(dx, dy);
+                for (auto const& h : hyps) {
+                    double const hx = h.x1 - h.x0, hy = h.y1 - h.y0, hl = std::hypot(hx, hy);
+                    if (hl < 1 || l < 1) continue;
+                    double const cross = (dx * hy - dy * hx) / (l * hl);
+                    if (std::fabs(cross) > 0.05) continue;
+                    bool const meets = std::hypot(h.x0 - ex, h.y0 - ey) < 1.5 || std::hypot(h.x1 - ex, h.y1 - ey) < 1.5;
+                    // a different slope sharing this end, on the same line
+                    bool const self = std::hypot(h.x0 - ex, h.y0 - ey) < 1.5 && std::hypot(h.x1 - ex, h.y1 - ey) < 1.5;
+                    if (meets && !self) {
+                        double mx_, my_;
+                        mx_ = (h.x0 + h.x1) / 2, my_ = (h.y0 + h.y1) / 2;
+                        // the other slope must lie beyond this end, not over this slope
+                        if ((mx_ - ex) * dx + (my_ - ey) * dy > 0) return true;
+                    }
+                }
+                return false;
+            };
             for (auto const& a : anchors) {
                 if (a.shape.rfind("slope", 0) != 0 || detailOfBlocks(a, solids)) continue;
                 double const hw = a.hw, hh = a.hh, len = std::hypot(2 * hw, 2 * hh);
                 double const ax_ = 2 * hw / len, ay_ = 2 * hh / len; // along the sloped edge
                 double const nx = hh / std::hypot(hw, hh), ny = -hw / std::hypot(hw, hh); // into the solid side
-                auto line = [&](double d, double cut) {
+                double ex0, ey0, ex1, ey1;
+                toWorld(a, -hw, -hh, ex0, ey0);
+                toWorld(a, hw, hh, ex1, ey1);
+                bool const on0 = continues(ex0, ey0, ex0 - ex1, ey0 - ey1); // the edge goes on past the start
+                bool const on1 = continues(ex1, ey1, ex1 - ex0, ey1 - ey0); // ... past the end
+                auto line = [&](double d, double) {
                     if (res.specs.size() >= o.limit) return;
-                    double lx0 = -hw + ax_ * cut + nx * d, ly0 = -hh + ay_ * cut + ny * d;
-                    double lx1 = hw - ax_ * cut + nx * d, ly1 = hh - ay_ * cut + ny * d;
+                    // where the edge turns, stop d short: two lines set d inside a square corner meet exactly there
+                    double const c0 = on0 ? 0 : d, c1 = on1 ? 0 : d;
+                    double lx0 = -hw + ax_ * c0 + nx * d, ly0 = -hh + ay_ * c0 + ny * d;
+                    double lx1 = hw - ax_ * c1 + nx * d, ly1 = hh - ay_ * c1 + ny * d;
                     double x0, y0, x1, y1;
                     toWorld(a, lx0, ly0, x0, y0);
                     toWorld(a, lx1, ly1, x1, y1);
