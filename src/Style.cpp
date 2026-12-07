@@ -1732,26 +1732,53 @@ namespace dm {
                     res.roleOf.push_back(p.color == 2 ? 16 : p.color == 3 ? 17 : band == 0 ? 18 : 15);
                 }
             };
-            // Several body templates: only the one whose shape (width / height) is closest to this body's is used.
-            ApplyOptions::Ornament const* bodyPick = nullptr;
-            {
+            // Body templates follow the structure's shape: the body is split into rectangles (the biggest one first,
+            // like a creator building panel by panel) and each rectangle gets the body template whose width/height is
+            // closest to its own, laid into it. A plain box is one rectangle.
+            auto pickBody = [&](double w0, double h0) -> ApplyOptions::Ornament const* {
+                ApplyOptions::Ornament const* pick = nullptr;
                 double best = 1e18;
                 for (auto const& orn : o.ornaments) {
                     if (orn.place != "body") continue;
-                    double const d = std::fabs(std::log(std::max(1.0, orn.w) / std::max(1.0, orn.h)) - std::log(W / std::max(1.0, H)));
+                    double const d = std::fabs(std::log(std::max(1.0, orn.w) / std::max(1.0, orn.h)) - std::log(w0 / std::max(1.0, h0)));
                     if (d < best) {
                         best = d;
-                        bodyPick = &orn;
+                        pick = &orn;
+                    }
+                }
+                return pick;
+            };
+            {
+                std::set<std::pair<int, int>> left(cells.begin(), cells.end());
+                int guard = 0;
+                while (!left.empty() && ++guard < 64) {
+                    // the biggest rectangle of remaining cells (by area, then squareness)
+                    int bx = 0, by = 0, bw = 0, bh = 0;
+                    for (auto const& [sx, sy] : left) {
+                        int maxW = 1 << 20;
+                        for (int h = 1; left.count({ sx, sy + h - 1 }); ++h) {
+                            int w = 0;
+                            while (w < maxW && left.count({ sx + w, sy + h - 1 })) ++w;
+                            maxW = w;
+                            if (w * h > bw * bh || (w * h == bw * bh && std::abs(w - h) < std::abs(bw - bh))) {
+                                bx = sx, by = sy, bw = w, bh = h;
+                            }
+                        }
+                    }
+                    if (bw * bh == 0) break;
+                    for (int x = bx; x < bx + bw; ++x)
+                        for (int y = by; y < by + bh; ++y) left.erase({ x, y });
+                    double const rw = bw * kGrid, rh = bh * kGrid;
+                    if (auto orn = pickBody(rw, rh)) {
+                        double const kx = (rw - 2) / std::max(1.0, orn->w), ky = (rh - 2) / std::max(1.0, orn->h), k = std::min(kx, ky);
+                        if (k > 0.1) stampOrn(*orn, bx * kGrid + rw / 2, by * kGrid + rh / 2, k, 0, false, kx, ky);
                     }
                 }
             }
             for (auto const& orn : o.ornaments) {
                 double const w = std::max(1.0, orn.w), h = std::max(1.0, orn.h);
-                if (orn.place == "body" && &orn != bodyPick) continue;
-                if (orn.place == "body") {
-                    double const kx = (W - 2) / w, ky = (H - 2) / h, k = std::min(kx, ky);
-                    if (k > 0.1) stampOrn(orn, mx, my, k, 0, false, kx, ky);
-                } else if (orn.place == "center") {
+                if (orn.place == "body") continue; // laid in above, one per rectangle
+                if (orn.place == "center") {
                     stampOrn(orn, mx, my, std::min(W * 0.35 / w, H * 0.5 / h), 0, false);
                 } else if (orn.place == "bottom_mid" || orn.place == "top_mid") {
                     double const k = std::min(W * 0.5 / w, H * 0.55 / h);
