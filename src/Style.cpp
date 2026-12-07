@@ -1921,7 +1921,7 @@ namespace dm {
                 double const wx = sx / water.size(), wy = sy / water.size();
                 unit("fish", wx + 2, wy - 2);
                 unit("glow", wx, wy, false, std::min(1.2, 0.5 + 0.15 * water.size()));
-                unit("crescent", wMaxX * kGrid + kGrid - 8, wMinY * kGrid + 10, false, 0.85);
+                unit("crescent", wMaxX * kGrid + kGrid - 8, wMinY * kGrid + 20, false, 0.85); // the unit sits 10 below its point
             }
         }
 
