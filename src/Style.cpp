@@ -1686,7 +1686,12 @@ namespace dm {
                     double psx = k, psy = k;
                     double const q = std::fmod(std::fabs(p.rot), 180.0);
                     bool const straight = q < 2 || q > 178, turned = std::fabs(q - 90) < 2;
-                    if (o.pieceKind && o.pieceKind(p.id) == 2 && (straight || turned) && (kx != k || ky != k)) {
+                    // big pieces (a dome half, a long bar: over a quarter of the template wide or tall) stretch too, so
+                    // halves that met in the creator's box still meet; small glyphs keep their shape
+                    double const pw = (o.spriteLength ? o.spriteLength(p.id) : 30.0) * std::fabs(p.sx);
+                    double const ph = (o.spriteHeight ? o.spriteHeight(p.id) : 30.0) * std::fabs(p.sy);
+                    bool const big = (turned ? ph : pw) > 0.25 * orn.w || (turned ? pw : ph) > 0.25 * orn.h;
+                    if (((o.pieceKind && o.pieceKind(p.id) == 2) || big) && (straight || turned) && (kx != k || ky != k)) {
                         psx = straight ? kx : ky;
                         psy = straight ? ky : kx;
                     }
