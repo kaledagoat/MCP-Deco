@@ -814,7 +814,29 @@ namespace dm {
     ToolResult planDecoTool(matjson::Value const& args) { return decorateImpl(args, true); }
 
     namespace {
-    ToolResult decorateImpl(matjson::Value const& args, bool plan) {
+    ToolResult decorateImpl(matjson::Value const& argsIn, bool plan) {
+        // The player's words as tags: "grief" is the hell styles (with the grief castle look below); "injury" is the
+        // same GRIEF look in deep blue (unless the brief names colours).
+        matjson::Value args = argsIn;
+        bool injury = false;
+        if (args["tags"].isArray()) {
+            auto tags = matjson::Value::array();
+            for (auto const& t : args["tags"]) {
+                auto const tag = lower(t.asString().unwrapOr(""));
+                if (tag == "injury") injury = true;
+                tags.push(tag == "grief" || tag == "injury" ? matjson::Value("hell") : t);
+            }
+            args["tags"] = tags;
+        }
+        if (injury) {
+            auto b = args["brief"].isObject() ? args["brief"] : matjson::Value::object();
+            auto c = b["colors"].isObject() ? b["colors"] : matjson::Value::object();
+            if (!c.contains("base")) c["base"] = "#0010D1";
+            if (!c.contains("fill")) c["fill"] = "#00061C";
+            if (!c.contains("hot")) c["hot"] = "#FFFFFF";
+            b["colors"] = c;
+            args["brief"] = b;
+        }
         matjson::Value brief = args["brief"].isObject() ? args["brief"] : matjson::Value::object();
         // A learned reference (learn_reference): its glows, colours, pulses and mirror are the defaults under the brief.
         std::optional<matjson::Value> reference;

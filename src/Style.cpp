@@ -2023,6 +2023,7 @@ namespace dm {
                     seg(x0, y1 - c, x0 + c, y1);
                     seg(x1, y1 - c, x1 - c, y1);
                 } else if (name == "corner_brackets") {
+                    if (W < 75) continue; // the bend piece is 30 wide: on a narrow body it pokes out past the walls
                     // the bend piece 506 as it is, in the top inner corners (mirrored)
                     for (int side = 0; side < 2 && res.specs.size() < o.limit; ++side) {
                         PlaceSpec c;
@@ -2163,7 +2164,12 @@ namespace dm {
                     int const nx = static_cast<int>(f.nx), ny = static_cast<int>(f.ny);
                     int const tx = static_cast<int>(f.tx), ty = static_cast<int>(f.ty);
                     GlowSet perCell { {}, gl->style }, band { {}, gl->style };
-                    for (auto const& p : gl->pieces) (p.band ? band : perCell).pieces.push_back(p);
+                    // a small body (1-2 blocks) gets only the first glow of the stack (the rim): a deeper wash on top
+                    // of it fills the whole block
+                    for (auto const& p : gl->pieces) {
+                        (p.band ? band : perCell).pieces.push_back(p);
+                        if (cells.size() < 3) break;
+                    }
                     auto exposed = [&](int x, int y) { return solids.has(x, y) && !solids.has(x + nx, y + ny); };
                     for (auto const& [cx, cy] : cells) {
                         if (!exposed(cx, cy)) continue;
@@ -2184,7 +2190,7 @@ namespace dm {
                     }
                 }
             }
-            if (o.corners) {
+            if (o.corners && cells.size() >= 3) {
                 if (auto gl = glowFor("corner", setsOf(&Style::corner), false)) {
                     res.glowOf["corner"] = gl->pieces[0].id;
                     for (auto const& [cx, cy] : cells) {
@@ -2250,6 +2256,8 @@ namespace dm {
                     size_t const n = res.specs.size();
                     for (size_t i = 0; i < n; ++i) {
                         if ((res.roleOf[i] != 1 && res.roleOf[i] != 7) || !o.isSpike(res.specs[i].id)) continue;
+                        // a style's little spike off the body (a corner motif) is left out later: no glow for it either
+                        if (res.roleOf[i] == 1 && !solids.has(cellOf(res.specs[i].x), cellOf(res.specs[i].y))) continue;
                         auto const sp = res.specs[i];
                         double const r = sp.rotation * 3.14159265358979 / 180.0;
                         bool const big = bigSpike(sp.id, sp.scaleY);
