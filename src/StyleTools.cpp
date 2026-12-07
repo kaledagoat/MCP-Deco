@@ -1077,6 +1077,27 @@ namespace dm {
                 o.inside.push_back(det);
             }
         }
+        // Ornament templates from the reference (the creator's real pieces for each ornament).
+        if (reference && part("ornaments", true) && (*reference)["ornaments"].isArray()) {
+            for (auto const& d : (*reference)["ornaments"]) {
+                ApplyOptions::Ornament orn;
+                orn.name = d["name"].asString().unwrapOr("");
+                orn.place = d["place"].asString().unwrapOr("center");
+                orn.w = d["w"].asDouble().unwrapOr(30);
+                orn.h = d["h"].asDouble().unwrapOr(30);
+                if (d["pieces"].isArray()) {
+                    for (auto const& f : d["pieces"]) {
+                        MotifPiece mp = pieceOf(f);
+                        if (mp.id <= 0) continue;
+                        auto const tint = f["tint"].asString().unwrapOr("accent");
+                        mp.color = tint == "second" ? 2 : tint == "fill" ? 3 : 1;
+                        mp.detail = 0;
+                        orn.pieces.push_back(mp);
+                    }
+                }
+                if (!orn.pieces.empty()) o.ornaments.push_back(std::move(orn));
+            }
+        }
         o.beams = part("beams", true);
         if (!boolArg(args, "inset", true)) o.insetDepths.clear();
         {
@@ -1444,6 +1465,9 @@ namespace dm {
                         case 12: sp.color = outline; break;
                         case 13: sp.color = detail; break;
                         case 14: sp.color = hot; break; // drawn ornament lines in the second accent (cyan in Tsunami)
+                        case 15: sp.color = detail; break; // ornament template: accent
+                        case 16: sp.color = hot; break;    // ornament template: second accent
+                        case 17: sp.color = fillChannel; break; // ornament template: fill
                         case 11: sp.color = o.pieceKind(sp.id) == 2 ? glow : o.pieceKind(sp.id) == 1 ? outline : detail; break;
                         default: break;
                         }
@@ -1617,13 +1641,13 @@ namespace dm {
             if (structBox) structJson["bounds"] = fmt::format("x {:.0f}-{:.0f}, y {:.0f}-{:.0f}", structBox->minX, structBox->maxX, structBox->minY, structBox->maxY);
             out["structure"] = structJson;
             // Layers, bottom to top, with the pieces each uses.
-            char const* roleName[15] = { "1 fill", "2 details/outlines", "background", "4 glow", "1b bevel light edge", "1c bevel dark panel", "1d eye beams",
-                "3 spikes", "1d eyes (dark)", "4b hot glow core", "3b eye outline", "3c inside details", "3d drawn shapes", "3e spike motif details", "3f ornament lines (hot)" };
+            char const* roleName[18] = { "1 fill", "2 details/outlines", "background", "4 glow", "1b bevel light edge", "1c bevel dark panel", "1d eye beams",
+                "3 spikes", "1d eyes (dark)", "4b hot glow core", "3b eye outline", "3c inside details", "3d drawn shapes", "3e spike motif details", "3f ornament lines (hot)", "5 ornament (accent)", "5 ornament (second accent)", "5 ornament (fill)" };
             std::map<std::string, std::map<std::string, int>> layers;
             for (size_t i = 0; i < specs.size(); ++i) {
                 auto const& sp = specs[i];
                 std::string const piece = fmt::format("{} {} ch{}{}", sp.id, spriteOf(sp.id), sp.color, sp.zLayer ? fmt::format(" {}", zLayerName(sp.zLayer)) : "");
-                layers[roleName[std::min<int>(roles[i], 14)]][piece]++;
+                layers[roleName[std::min<int>(roles[i], 17)]][piece]++;
             }
             auto layersJson = matjson::Value::object();
             for (auto const& [name, pieces] : layers) {

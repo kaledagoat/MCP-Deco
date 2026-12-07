@@ -1633,6 +1633,62 @@ namespace dm {
             }
         }
 
+        // Ornament templates: the creator's own pieces, scaled to fit their spot, keeping their layers and z order.
+        if (glowLayer && !o.ornaments.empty() && !cells.empty()) {
+            double x0 = 1e18, x1 = -1e18, y0 = 1e18, y1 = -1e18;
+            for (auto const& [cx, cy] : cells) {
+                x0 = std::min(x0, cx * kGrid);
+                x1 = std::max(x1, cx * kGrid + kGrid);
+                y0 = std::min(y0, cy * kGrid);
+                y1 = std::max(y1, cy * kGrid + kGrid);
+            }
+            double const W = x1 - x0, H = y1 - y0, mx = (x0 + x1) / 2, my = (y0 + y1) / 2;
+            double const pad = std::max(2.0, 0.06 * std::min(W, H));
+            auto stampOrn = [&](ApplyOptions::Ornament const& orn, double cx, double cy, double k, double rot, bool mirrored) {
+                double const r = rot * 3.14159265358979 / 180.0;
+                for (auto const& p : orn.pieces) {
+                    if (res.specs.size() >= o.limit) return;
+                    double const u = (mirrored ? -p.u : p.u) * k, v = p.v * k;
+                    PlaceSpec c;
+                    c.id = p.id;
+                    c.x = cx + u * std::cos(r) + v * std::sin(r);
+                    c.y = cy - u * std::sin(r) + v * std::cos(r);
+                    c.rotation = norm360((mirrored ? -p.rot : p.rot) + rot);
+                    c.scaleX = std::round(p.sx * k * 1000) / 1000;
+                    c.scaleY = std::round(p.sy * k * 1000) / 1000;
+                    c.flipX = mirrored ? !p.fx : p.fx;
+                    c.flipY = p.fy;
+                    c.zLayer = p.zLayer;
+                    c.zOrder = p.zOrder;
+                    c.hasZOrder = p.hasZOrder;
+                    c.noTouch = true;
+                    res.specs.push_back(c);
+                    res.styleOf.push_back(0);
+                    res.roleOf.push_back(p.color == 2 ? 16 : p.color == 3 ? 17 : 15);
+                }
+            };
+            for (auto const& orn : o.ornaments) {
+                double const w = std::max(1.0, orn.w), h = std::max(1.0, orn.h);
+                if (orn.place == "body") {
+                    double const k = std::min((W - 2 * pad) / w, (H - 2 * pad) / h);
+                    if (k > 0.1) stampOrn(orn, mx, my, k, 0, false);
+                } else if (orn.place == "center") {
+                    stampOrn(orn, mx, my, std::min(W * 0.35 / w, H * 0.5 / h), 0, false);
+                } else if (orn.place == "bottom_mid" || orn.place == "top_mid") {
+                    double const k = std::min(W * 0.5 / w, H * 0.55 / h);
+                    stampOrn(orn, mx, orn.place == "top_mid" ? y1 - h * k / 2 - pad : y0 + h * k / 2 + pad, k, 0, false);
+                } else if (orn.place == "pair_upper" || orn.place == "pair_lower") {
+                    double const k = std::min(W * 0.24 / w, H * 0.4 / h);
+                    double const dx = W / 2 - w * k / 2 - pad;
+                    double const cy = orn.place == "pair_upper" ? y1 - h * k / 2 - pad : y0 + h * k / 2 + pad;
+                    stampOrn(orn, mx - dx, cy, k, 0, false);
+                    stampOrn(orn, mx + dx, cy, k, 0, true);
+                } else if (orn.place == "spike") {
+                    for (auto const& sp : o.spikes) stampOrn(orn, sp.x, sp.y, std::fabs(sp.scaleY), sp.rotation, sp.flipX);
+                }
+            }
+        }
+
         // Drawn shapes: straight lines made of the 3D-line piece 507 (a 30-unit line 4 units above its centre), turned
         // to each segment and stretched to its length, so any flat shape can be drawn edge by edge.
         if (glowLayer && !o.drawShapes.empty() && !cells.empty()) {

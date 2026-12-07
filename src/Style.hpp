@@ -162,6 +162,17 @@ namespace dm {
             bool outline = false, glow = false;
         };
         std::vector<InsideDetail> inside;
+        // Ornament templates from a reference: a creator's real pieces for one ornament (a sun, a medallion, a whole
+        // box interior), u/v from the ornament's centre at the size it was built (w x h), with their own layer and
+        // z order. color holds the tint: 1 accent (detail colour), 2 second accent (hot colour), 3 fill.
+        // place: body (fills the body box), center, bottom_mid, top_mid, pair_upper / pair_lower (two, mirrored, in
+        // the upper / lower corners), spike (on every spike, in the spike's own frame: v toward its tip).
+        struct Ornament {
+            std::string name, place;
+            double w = 30, h = 30;
+            std::vector<MotifPiece> pieces;
+        };
+        std::vector<Ornament> ornaments;
         // Flat line shapes drawn on the body with 3D-line pieces (not 3D): mouth, core_frame, nose, forehead,
         // corner_brackets, corner_cuts. Sized to the body; mirrored with it.
         std::vector<std::string> drawShapes;
