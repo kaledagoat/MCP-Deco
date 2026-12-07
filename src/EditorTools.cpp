@@ -936,7 +936,18 @@ namespace dm {
                     remap[std::to_string(std::atoi(k.c_str()))] = std::to_string(to.unwrap());
                 }
             }
-            if (remap.empty()) return fail("map: give {\"old channel\": new channel, ...}");
+            // hsv: {"h": shift, "s": x, "v": x, "s_add": bool, "v_add": bool, "detail": bool}: also turns on the objects'
+            // own HSV for their main (or detail) colour. With hsv, map may be empty (then every object given is changed).
+            std::string hsv;
+            bool hsvDetail = false;
+            if (args["hsv"].isObject()) {
+                auto const& h = args["hsv"];
+                hsv = fmt::format("{}a{}a{}a{}a{}", h["h"].asDouble().unwrapOr(0), h["s"].asDouble().unwrapOr(1), h["v"].asDouble().unwrapOr(1),
+                                  h["s_add"].asBool().unwrapOr(false) ? 1 : 0, h["v_add"].asBool().unwrapOr(false) ? 1 : 0);
+                hsvDetail = h["detail"].asBool().unwrapOr(false);
+            }
+            if (remap.empty() && hsv.empty()) return fail("map: give {\"old channel\": new channel, ...} (or hsv)");
+            if (remap.empty() && !args["uids"].isArray()) return fail("hsv without map needs uids");
             std::vector<GameObject*> pool;
             if (args["uids"].isArray()) pool = objectsByUid(editor, args["uids"]);
             else
@@ -956,6 +967,12 @@ namespace dm {
                             hit = true;
                         }
                     }
+                }
+                if (!hsv.empty() && (hit || remap.empty())) {
+                    // main colour HSV: 41 on, 43 values; detail: 42 on, 44 values
+                    kv[hsvDetail ? 42 : 41] = "1";
+                    kv[hsvDetail ? 44 : 43] = hsv;
+                    hit = true;
                 }
                 if (!hit) continue;
                 for (auto const& [k, v] : kv) text += fmt::format("{},{},", k, v);

@@ -193,7 +193,7 @@ namespace dm {
             "name": "recolor_objects",
             "title": "Move objects to other colour channels",
             "description": "Changes the main and detail colour channel of objects: every object on a channel in map moves to the channel it maps to (e.g. merge colour families and free channels). By uid, or the whole level when uids is left out. Objects are rebuilt with every other setting kept (new uids).",
-            "inputSchema": {"type": "object", "properties": {"map": {"type": "object", "description": "{\"old channel\": new channel, ...}"}, "uids": {"type": "array", "items": {"type": "integer"}, "description": "Only these objects (default: the whole level)."}}, "required": ["map"]}
+            "inputSchema": {"type": "object", "properties": {"map": {"type": "object", "description": "{\"old channel\": new channel, ...}"}, "hsv": {"type": "object", "description": "Also turn on the objects' own HSV: {h: hue shift, s, v, s_add, v_add, detail}. With hsv and no map, every object in uids gets it."}, "uids": {"type": "array", "items": {"type": "integer"}, "description": "Only these objects (default: the whole level)."}}, "required": ["map"]}
           },
           {
             "name": "paste_objects",
