@@ -1799,6 +1799,62 @@ namespace dm {
             }
         }
 
+        // Slopes get decorated too (not only a fill and a glow): two lines running along the slope just inside its
+        // sloped edge (a carved rim, like the body's frame) and a small diamond in its inner corner. A GD slope at
+        // rotation 0 is solid below-right of the line from its bottom-left to its top-right corner.
+        if (glowLayer) {
+            for (auto const& a : anchors) {
+                if (a.shape.rfind("slope", 0) != 0 || detailOfBlocks(a, solids)) continue;
+                double const hw = a.hw, hh = a.hh, len = std::hypot(2 * hw, 2 * hh);
+                double const ax_ = 2 * hw / len, ay_ = 2 * hh / len; // along the sloped edge
+                double const nx = hh / std::hypot(hw, hh), ny = -hw / std::hypot(hw, hh); // into the solid side
+                auto line = [&](double d, double cut) {
+                    if (res.specs.size() >= o.limit) return;
+                    double lx0 = -hw + ax_ * cut + nx * d, ly0 = -hh + ay_ * cut + ny * d;
+                    double lx1 = hw - ax_ * cut + nx * d, ly1 = hh - ay_ * cut + ny * d;
+                    double x0, y0, x1, y1;
+                    toWorld(a, lx0, ly0, x0, y0);
+                    toWorld(a, lx1, ly1, x1, y1);
+                    double const dx = x1 - x0, dy = y1 - y0, l = std::hypot(dx, dy);
+                    if (l < 4) return;
+                    double const th = -std::atan2(dy, dx) * 180.0 / 3.14159265358979, r = th * 3.14159265358979 / 180.0;
+                    PlaceSpec c;
+                    c.id = 507;
+                    c.x = (x0 + x1) / 2 - 4 * std::sin(r);
+                    c.y = (y0 + y1) / 2 - 4 * std::cos(r);
+                    c.rotation = norm360(th);
+                    c.scaleX = l / 30;
+                    c.noTouch = true;
+                    res.specs.push_back(c);
+                    res.styleOf.push_back(0);
+                    res.roleOf.push_back(12);
+                };
+                line(4, 5);   // the rim line
+                line(8.5, 10); // a shorter one deeper in
+                // a small diamond in the inner (right-angle) corner, drawn with four short lines
+                double cx, cy;
+                toWorld(a, hw - 7, -hh + 7, cx, cy);
+                double const dr = 2.6;
+                std::pair<double, double> pts[4] = { { cx, cy + dr }, { cx + dr, cy }, { cx, cy - dr }, { cx - dr, cy } };
+                for (int i = 0; i < 4 && res.specs.size() < o.limit; ++i) {
+                    auto const& p0 = pts[i];
+                    auto const& p1 = pts[(i + 1) % 4];
+                    double const dx = p1.first - p0.first, dy = p1.second - p0.second, l = std::hypot(dx, dy);
+                    double const th = -std::atan2(dy, dx) * 180.0 / 3.14159265358979, r = th * 3.14159265358979 / 180.0;
+                    PlaceSpec c;
+                    c.id = 507;
+                    c.x = (p0.first + p1.first) / 2 - 4 * std::sin(r);
+                    c.y = (p0.second + p1.second) / 2 - 4 * std::cos(r);
+                    c.rotation = norm360(th);
+                    c.scaleX = l / 30;
+                    c.noTouch = true;
+                    res.specs.push_back(c);
+                    res.styleOf.push_back(0);
+                    res.roleOf.push_back(12);
+                }
+            }
+        }
+
         // Layout by rules ("sections"): the creator's single ornaments, placed per section so everything is spaced and
         // flows (built from the hand version the player liked on tsunami day).
         if (glowLayer && o.layout == "sections" && !o.units.empty() && !cells.empty()) {
