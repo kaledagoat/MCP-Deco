@@ -2045,7 +2045,9 @@ namespace dm {
                 y1 = std::max(y1, cy * kGrid + kGrid);
             }
             double const mx = (x0 + x1) / 2, my = (y0 + y1) / 2, hh = (y1 - y0) / 2;
-            double const s = std::clamp(hh / 45.0, 0.5, 3.0); // sizes were made on a body 3 blocks tall
+            // sizes were made on a body 3 blocks tall; a tall narrow body (a pillar) is sized by its width, so details
+            // stay inside it
+            double const s = std::clamp(std::min(hh, (x1 - x0) / 2) / 45.0, 0.5, 3.0);
             // thin: draw with the hairline 1754 (a centred 30x1 line) instead of the 3D line - for fine ornaments
             bool thin = false;
             auto seg = [&](double ax, double ay, double bx, double by, int role = 12) {
