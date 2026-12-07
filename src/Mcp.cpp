@@ -196,6 +196,12 @@ namespace dm {
             "inputSchema": {"type": "object", "properties": {"map": {"type": "object", "description": "{\"old channel\": new channel, ...}"}, "uids": {"type": "array", "items": {"type": "integer"}, "description": "Only these objects (default: the whole level)."}}, "required": ["map"]}
           },
           {
+            "name": "paste_objects",
+            "title": "Put saved objects back",
+            "description": "Creates objects exactly from saved level-string objects (\"1,id,2,x,3,y,...\"), e.g. restoring from a backup: any kind of object, every setting kept. One undo step.",
+            "inputSchema": {"type": "object", "properties": {"objects": {"type": "array", "items": {"type": "string"}}}, "required": ["objects"]}
+          },
+          {
             "name": "undo",
             "title": "Undo",
             "description": "Undo the editor's last action (like Ctrl+Z).",

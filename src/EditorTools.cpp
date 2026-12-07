@@ -988,6 +988,38 @@ namespace dm {
             return ok(out);
         }
 
+        // Puts objects back exactly as saved (raw level-string objects, e.g. from a backup): any kind, every setting.
+        ToolResult pasteObjectsTool(matjson::Value const& args) {
+            std::string error;
+            auto editor = editorFor(true, error);
+            if (!editor) return fail(error);
+            std::string text;
+            int n = 0;
+            if (args["objects"].isArray()) {
+                for (auto const& v : args["objects"]) {
+                    auto s = v.asString().unwrapOr("");
+                    while (!s.empty() && (s.back() == ';' || s.back() == ',')) s.pop_back();
+                    if (s.rfind("1,", 0) != 0) continue; // an object string starts with its id
+                    text += s + ";";
+                    ++n;
+                }
+            }
+            if (!n) return fail("objects: a list of saved object strings (\"1,id,2,x,3,y,...\")");
+            auto created = editor->createObjectsFromString(text, true, false);
+            if (!created || created->count() == 0) return fail("The game didn't create any objects");
+            editor->addToUndoList(UndoObject::createWithArray(created, UndoCommand::Paste), false);
+            auto ui = editor->m_editorUI;
+            ui->deselectAll();
+            ui->selectObjects(created, true);
+            ui->updateButtons();
+            auto uids = matjson::Value::array();
+            for (auto obj : CCArrayExt<GameObject*>(created)) uids.push(obj->m_uniqueID);
+            auto out = matjson::Value::object();
+            out["placed"] = static_cast<int>(created->count());
+            out["uids"] = uids;
+            return ok(out);
+        }
+
         ToolResult undoTool(matjson::Value const&) {
             std::string error;
             auto editor = editorFor(true, error);
@@ -1012,6 +1044,7 @@ namespace dm {
             if (name == "select_objects") return selectObjectsTool(args);
             if (name == "set_hidden") return setHiddenTool(args);
             if (name == "recolor_objects") return recolorObjectsTool(args);
+            if (name == "paste_objects") return pasteObjectsTool(args);
             if (name == "undo") return undoTool(args);
             if (name == "get_style") return getStyleTool(args);
             if (name == "decorate_with_style") return decorateWithStyleTool(args);
