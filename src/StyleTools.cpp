@@ -824,6 +824,18 @@ namespace dm {
             for (auto const& t : args["tags"]) {
                 auto const tag = lower(t.asString().unwrapOr(""));
                 if (tag == "injury") injury = true;
+                // a learned reference's name as the request word ("tsunami day"): use that reference, and its style tags
+                if (tag != "grief" && tag != "injury" && tag != "hell" && strArg(args, "reference", "").empty()) {
+                    if (auto ref = loadReference(tag)) {
+                        args["reference"] = tag;
+                        if ((*ref)["style_tags"].isArray()) {
+                            for (auto const& st : (*ref)["style_tags"]) tags.push(st);
+                        } else {
+                            tags.push(matjson::Value("water"));
+                        }
+                        continue;
+                    }
+                }
                 tags.push(tag == "grief" || tag == "injury" ? matjson::Value("hell") : t);
             }
             args["tags"] = tags;

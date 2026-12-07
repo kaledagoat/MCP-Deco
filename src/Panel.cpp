@@ -244,7 +244,8 @@ namespace {
             "short. They can't answer questions mid-run, so make sensible choices yourself and say what you chose. Use the "
             "gd-deco-brief skill and the gd-deco tools. Work on the selection unless told otherwise. Never save the level; "
             "never use the undo tool. GRIEF / hell requests: decorate_with_style with tags [\"hell\"] and reference \"grief castle\" "
-            "(inside glow, inside details, spike glow). \"injury\": the same GRIEF look in deep blue: tags [\"injury\"].]\nLevel: {}\n{}\n\nRequest: {}",
+            "(inside glow, inside details, spike glow). \"injury\": the same GRIEF look in deep blue: tags [\"injury\"]. A learned reference's name works as a tag too: \"tsunami\", "
+            "\"tsunami day\" (the creator's own pieces as templates).]\nLevel: {}\n{}\n\nRequest: {}",
             level, selection, request);
     }
 
