@@ -2666,6 +2666,15 @@ namespace dm {
                         spec.y += -lx * std::sin(rr) + ly * std::cos(rr);
                         spec.rotation = norm360(spec.rotation + (spec.flipX ? -90 : 90));
                         spec.flipX = !spec.flipX;
+                        // the slope glow sits above everything else (T4)
+                        int t4 = 0;
+                        zLayerFromName("T4", t4);
+                        spec.zLayer = t4;
+                        if (spec.color) out.channels.insert(spec.color);
+                        out.specs.push_back(std::move(spec));
+                        out.styleOf.push_back(res.styleOf[i]);
+                        out.roleOf.push_back(res.roleOf[i]);
+                        continue;
                     }
                     int const kind = o.pieceKind(spec.id);
                     if (kind != 2 && o.snapStep > 0) {
