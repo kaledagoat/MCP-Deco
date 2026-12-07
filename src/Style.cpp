@@ -1668,18 +1668,30 @@ namespace dm {
                 c.hasZOrder = true;
                 return band;
             };
-            auto stampOrn = [&](ApplyOptions::Ornament const& orn, double cx, double cy, double k, double rot, bool mirrored) {
+            // kx / ky: positions spread to the target's width / height (a body template fills the body, whatever its
+            // shape); pieces keep their own shape at k, except straight glow gradients, which stretch along with it
+            auto stampOrn = [&](ApplyOptions::Ornament const& orn, double cx, double cy, double k, double rot, bool mirrored,
+                                double kx = 0, double ky = 0) {
                 double const r = rot * 3.14159265358979 / 180.0;
+                if (kx <= 0) kx = k;
+                if (ky <= 0) ky = k;
                 for (auto const& p : orn.pieces) {
                     if (res.specs.size() >= o.limit) return;
-                    double const u = (mirrored ? -p.u : p.u) * k, v = p.v * k;
+                    double const u = (mirrored ? -p.u : p.u) * kx, v = p.v * ky;
                     PlaceSpec c;
                     c.id = p.id;
                     c.x = cx + u * std::cos(r) + v * std::sin(r);
                     c.y = cy - u * std::sin(r) + v * std::cos(r);
                     c.rotation = norm360((mirrored ? -p.rot : p.rot) + rot);
-                    c.scaleX = std::round(p.sx * k * 1000) / 1000;
-                    c.scaleY = std::round(p.sy * k * 1000) / 1000;
+                    double psx = k, psy = k;
+                    double const q = std::fmod(std::fabs(p.rot), 180.0);
+                    bool const straight = q < 2 || q > 178, turned = std::fabs(q - 90) < 2;
+                    if (o.pieceKind && o.pieceKind(p.id) == 2 && (straight || turned) && (kx != k || ky != k)) {
+                        psx = straight ? kx : ky;
+                        psy = straight ? ky : kx;
+                    }
+                    c.scaleX = std::round(p.sx * psx * 1000) / 1000;
+                    c.scaleY = std::round(p.sy * psy * 1000) / 1000;
                     c.flipX = mirrored ? !p.fx : p.fx;
                     c.flipY = p.fy;
                     c.zLayer = p.zLayer;
@@ -1696,8 +1708,8 @@ namespace dm {
             for (auto const& orn : o.ornaments) {
                 double const w = std::max(1.0, orn.w), h = std::max(1.0, orn.h);
                 if (orn.place == "body") {
-                    double const k = std::min((W - 2 * pad) / w, (H - 2 * pad) / h);
-                    if (k > 0.1) stampOrn(orn, mx, my, k, 0, false);
+                    double const kx = (W - 2) / w, ky = (H - 2) / h, k = std::min(kx, ky);
+                    if (k > 0.1) stampOrn(orn, mx, my, k, 0, false, kx, ky);
                 } else if (orn.place == "center") {
                     stampOrn(orn, mx, my, std::min(W * 0.35 / w, H * 0.5 / h), 0, false);
                 } else if (orn.place == "bottom_mid" || orn.place == "top_mid") {
@@ -1814,9 +1826,12 @@ namespace dm {
                         p.push_back({ mx + 17 * s * std::cos(a), my + 17 * s * std::sin(a) });
                     }
                     path(p, true);
-                } else if (name == "inset_frame") {
+                } else if (name == "inset_frame" || name == "edge_frame") {
+                    // edge_frame: a thin hairline right on the outline (the creator's gold edge), inset_frame: the
+                    // 3D-line frame a few units inside
                     // a 3D-line frame tracing the whole outline, d units inside (runs of edge, corners joined)
-                    double const d = 4 * s;
+                    if (name == "edge_frame") thin = true;
+                    double const d = name == "edge_frame" ? 1.0 : 4 * s;
                     for (int side = 0; side < 4; ++side) {
                         int const nx = side == 1 ? 1 : side == 3 ? -1 : 0, ny = side == 0 ? 1 : side == 2 ? -1 : 0;
                         int const tx = side == 0 ? 1 : side == 2 ? -1 : 0, ty = side == 1 ? -1 : side == 3 ? 1 : 0;
