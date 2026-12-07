@@ -2655,6 +2655,10 @@ namespace dm {
                     continue;
                 }
                 else if (role == 1) {
+                    if (o.glowInside.count(spec.id)) {
+                        spec.rotation = norm360(spec.rotation + (spec.flipX ? -90 : 90));
+                        spec.flipX = !spec.flipX;
+                    }
                     int const kind = o.pieceKind(spec.id);
                     if (kind != 2 && o.snapStep > 0) {
                         spec.x = std::round(spec.x / o.snapStep) * o.snapStep;

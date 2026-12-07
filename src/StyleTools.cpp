@@ -1127,6 +1127,11 @@ namespace dm {
             }
         }
         if (auto what = strArg(args, "what", ""); what == "monster" || what == "structure") o.monster = what == "monster" ? 1 : 0;
+        if (reference && (*reference)["glow_inside"].isArray()) {
+            for (auto const& v : (*reference)["glow_inside"]) {
+                if (auto i = v.asInt()) o.glowInside.insert(static_cast<int>(i.unwrap()));
+            }
+        }
         if (reference && (*reference)["edge_to_texture"].isArray()) {
             for (auto const& v : (*reference)["edge_to_texture"]) {
                 if (auto i = v.asInt()) o.edgeToTexture.insert(static_cast<int>(i.unwrap()));
