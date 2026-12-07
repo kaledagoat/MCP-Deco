@@ -1713,7 +1713,17 @@ namespace dm {
                     c.hasZOrder = p.hasZOrder;
                     // a body template on a body that isn't a full box: leave out pieces (not glows) that land off the
                     // blocks, in its gaps
-                    if (orn.place == "body" && !(o.pieceKind && o.pieceKind(p.id) == 2) && !solids.has(cellOf(c.x), cellOf(c.y))) continue;
+                    if (orn.place == "body" && !(o.pieceKind && o.pieceKind(p.id) == 2)) {
+                        // the whole piece on blocks: its centre and the ends of its reach (most of half its longest side)
+                        double const ext = 0.4 * std::max((o.spriteLength ? o.spriteLength(c.id) : 30.0) * std::fabs(c.scaleX),
+                                                          (o.spriteHeight ? o.spriteHeight(c.id) : 30.0) * std::fabs(c.scaleY));
+                        bool on = solids.has(cellOf(c.x), cellOf(c.y));
+                        for (int q = 0; q < 4 && on; ++q) {
+                            double const ex = q == 0 ? ext : q == 1 ? -ext : 0, ey = q == 2 ? ext : q == 3 ? -ext : 0;
+                            on = solids.has(cellOf(c.x + ex), cellOf(c.y + ey));
+                        }
+                        if (!on) continue;
+                    }
                     int const band = liftLayer(p, c);
                     c.noTouch = true;
                     res.specs.push_back(c);
