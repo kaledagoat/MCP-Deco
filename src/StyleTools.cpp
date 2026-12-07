@@ -971,6 +971,34 @@ namespace dm {
         std::vector<Rect> strokes;
         std::vector<PlaceSpec> spikes, strokeSpecs;
         splitSolids(objs, rects, anchors, &structure, &strokes, &spikes, &strokeSpecs);
+        // The structure's own block grid: its blocks may sit on the half grid (centres at 30n instead of 15 + 30n).
+        // Decorate in a frame shifted onto the standard grid, then shift every placed piece back (gridDX/gridDY).
+        double gridDX = 0, gridDY = 0;
+        {
+            std::map<int, int> vx, vy;
+            for (auto const& r : rects) {
+                double const w = r.maxX - r.minX, h = r.maxY - r.minY;
+                if (std::fabs(w - 30) > 2 || std::fabs(h - 30) > 2) continue;
+                vx[((static_cast<int>(std::lround((r.minX + r.maxX) / 2 - 15)) % 30) + 30) % 30]++;
+                vy[((static_cast<int>(std::lround((r.minY + r.maxY) / 2 - 15)) % 30) + 30) % 30]++;
+            }
+            auto most = [](std::map<int, int> const& m) {
+                int best = 0, n = -1;
+                for (auto const& [k, c] : m) if (c > n) best = k, n = c;
+                return best;
+            };
+            int ox = most(vx), oy = most(vy);
+            if (ox > 15) ox -= 30;
+            if (oy > 15) oy -= 30;
+            gridDX = ox, gridDY = oy;
+            if (gridDX != 0 || gridDY != 0) {
+                for (auto& r : rects) r.minX -= gridDX, r.maxX -= gridDX, r.minY -= gridDY, r.maxY -= gridDY;
+                for (auto& r : strokes) r.minX -= gridDX, r.maxX -= gridDX, r.minY -= gridDY, r.maxY -= gridDY;
+                for (auto& a : anchors) a.x -= gridDX, a.y -= gridDY;
+                for (auto& s : spikes) s.x -= gridDX, s.y -= gridDY;
+                for (auto& s : strokeSpecs) s.x -= gridDX, s.y -= gridDY;
+            }
+        }
         auto solids = CellSet::fromRects(rects);
         encloseCells(solids, rects, strokes, anchors);
         if (solids.size() == 0 && anchors.empty()) {
@@ -1202,6 +1230,10 @@ namespace dm {
         o.limit = static_cast<size_t>(std::clamp(intArg(args, "limit", static_cast<int>(kDefaultLimit)), 1, static_cast<int>(kMaxLimit)));
         timings["prepared"] = msSince();
         auto applied = applyStyles(styles, solids, anchors, o);
+        // back onto the structure's own grid
+        if (gridDX != 0 || gridDY != 0) {
+            for (auto& sp : applied.specs) sp.x += gridDX, sp.y += gridDY;
+        }
         timings["styled"] = msSince();
 
         // Pieces the editor can't place here (never expected, but a style file could be edited by hand).
