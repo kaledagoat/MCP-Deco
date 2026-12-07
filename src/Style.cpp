@@ -1251,6 +1251,15 @@ namespace dm {
         std::mt19937 rng(o.seed);
         std::uniform_real_distribution<double> unit(0, 1);
         double const density = std::clamp(o.density, 0.0, 3.0);
+        // Cells a slope sits on: a block edge against a slope gets no edge GLOW (it would cut the slope off from the
+        // blocks); the block keeps its other deco there.
+        CellSet slopeCells;
+        for (auto const& a : anchors) {
+            if (a.shape.rfind("slope", 0) != 0) continue;
+            for (double dx = -a.hw + 5; dx <= a.hw - 5 + 0.01; dx += 10)
+                for (double dy = -a.hh + 5; dy <= a.hh - 5 + 0.01; dy += 10)
+                    slopeCells.add(static_cast<int>(std::floor((a.x + dx) / 30.0)), static_cast<int>(std::floor((a.y + dy) / 30.0)));
+        }
 
         // Consistent: each part gets one motif for the whole target (every top edge alike, each slope shape alike,
         // mirrored slopes mirrored), and is decorated everywhere or not at all, the way a creator treats a
@@ -2274,6 +2283,8 @@ namespace dm {
                     seg(x1, y1 - c, x1 - c, y1);
                 } else if (name == "corner_brackets") {
                     if (W < 75) continue; // the bend piece is 30 wide: on a narrow body it pokes out past the walls
+                    // only where the body really has a block in that top corner (a pyramid's box corners are empty)
+                    if (!solids.has(cellOf(x0 + 15), cellOf(y1 - 15)) || !solids.has(cellOf(x1 - 15), cellOf(y1 - 15))) continue;
                     // the bend piece 506 as it is, in the top inner corners (mirrored)
                     for (int side = 0; side < 2 && res.specs.size() < o.limit; ++side) {
                         PlaceSpec c;
@@ -2420,7 +2431,9 @@ namespace dm {
                         (p.band ? band : perCell).pieces.push_back(p);
                         if (cells.size() < 3) break;
                     }
-                    auto exposed = [&](int x, int y) { return solids.has(x, y) && !solids.has(x + nx, y + ny); };
+                    auto exposed = [&](int x, int y) {
+                        return solids.has(x, y) && !solids.has(x + nx, y + ny) && !slopeCells.has(x + nx, y + ny);
+                    };
                     for (auto const& [cx, cy] : cells) {
                         if (!exposed(cx, cy)) continue;
                         if (!perCell.pieces.empty()) putFramed(perCell, centerOf(cx) + nx * kHalf, centerOf(cy) + ny * kHalf, f);
@@ -2447,6 +2460,7 @@ namespace dm {
                         for (int c = 0; c < 4; ++c) {
                             int ex = kCornerDir[c][0], ey = kCornerDir[c][1];
                             if (solids.has(cx + ex, cy) || solids.has(cx, cy + ey) || solids.has(cx + ex, cy + ey)) continue;
+                            if (slopeCells.has(cx + ex, cy) || slopeCells.has(cx, cy + ey) || slopeCells.has(cx + ex, cy + ey)) continue;
                             putFramed(*gl, centerOf(cx) + ex * kHalf, centerOf(cy) + ey * kHalf, kFrames[c]);
                         }
                     }
