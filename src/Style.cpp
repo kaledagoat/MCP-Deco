@@ -1711,6 +1711,9 @@ namespace dm {
                     c.zLayer = p.zLayer;
                     c.zOrder = p.zOrder;
                     c.hasZOrder = p.hasZOrder;
+                    // a body template on a body that isn't a full box: leave out pieces (not glows) that land off the
+                    // blocks, in its gaps
+                    if (orn.place == "body" && !(o.pieceKind && o.pieceKind(p.id) == 2) && !solids.has(cellOf(c.x), cellOf(c.y))) continue;
                     int const band = liftLayer(p, c);
                     c.noTouch = true;
                     res.specs.push_back(c);
