@@ -75,4 +75,5 @@ namespace dm {
     ToolResult planDecoTool(matjson::Value const& args);
     ToolResult learnReferenceTool(matjson::Value const& args);
     ToolResult openStylesFolderTool(matjson::Value const& args);
+    ToolResult makeBackgroundTool(matjson::Value const& args);
 }

@@ -2554,4 +2554,158 @@ namespace dm {
         if (!parsed || !parsed.unwrap().isObject()) return std::nullopt;
         return parsed.unwrap();
     }
+
+    // ------------------------------------------------------------------ backgrounds
+    // "make a grief background": a learned background reference (styles/references/<name>.json, made from a real
+    // level's B4-B2 layers) rebuilt over an area. Its "bands" repeat every `period` units across the area, anchored to
+    // the area's bottom, top or middle; its "chunks" (the creator's hand-placed debris, cut where it was thinnest) are
+    // laid side by side in a shuffled order, some mirrored, around the middle. Colours come by role (base, hot, black,
+    // accent) into free channels; "injury" uses the reference's deep-blue set.
+    ToolResult makeBackgroundTool(matjson::Value const& args) {
+        using namespace ed;
+        std::string error;
+        auto editor = editorFor(true, error);
+        if (!editor) return fail(error);
+
+        bool injury = false;
+        std::string refName = strArg(args, "reference", "");
+        if (args["tags"].isArray()) {
+            for (auto const& t : args["tags"]) {
+                auto const tag = lower(t.asString().unwrapOr(""));
+                if (tag == "injury") injury = true;
+                if (refName.empty() && !tag.empty() && tag != "injury" && tag != "grief" && tag != "hell") {
+                    if (loadReference(tag + " background")) refName = tag + " background";
+                }
+            }
+        }
+        if (refName.empty()) refName = "grief background";
+        auto ref = loadReference(refName);
+        if (!ref) return fail(fmt::format("No background reference called \"{}\".", refName));
+        auto const& R = *ref;
+
+        // ---- the area: given, else the selection's bounds, else the view
+        Rect area;
+        if (auto a = areaArg(args)) area = *a;
+        else if (auto sel = selectedObjects(editor); !sel.empty()) {
+            if (auto b = boundsOf(sel)) area = *b;
+        }
+        if (!area.valid()) area = viewRect(editor, true);
+        if (!area.valid()) return fail("No area: give area, select something, or look at the part in the editor.");
+        double const midY = (area.minY + area.maxY) / 2;
+
+        // ---- colours by role
+        auto colorsIn = (injury && R["injury_colors"].isObject()) ? R["injury_colors"] : R["colors"];
+        auto over = args["colors"].isObject() ? args["colors"] : matjson::Value::object();
+        auto used = usedChannels(editor);
+        std::map<std::string, int> chan;
+        int next = intArg(args, "first_channel", 0);
+        auto channelFor = [&](std::string const& role) -> int {
+            if (role.empty()) return 0;
+            if (role == "1010" || role == "1011" || role == "1012" || role == "1007") return std::stoi(role);
+            if (auto it = chan.find(role); it != chan.end()) return it->second;
+            if (next <= 0) next = 20;
+            while (used.count(next) && next < 999) ++next;
+            int const ch = next++;
+            used.insert(ch);
+            cocos2d::ccColor3B c { 255, 0, 0 };
+            float opacity = 1.f;
+            if (colorsIn[role].isObject()) {
+                c = hexToColor(colorsIn[role]["hex"].asString().unwrapOr("#FF0000"), c);
+                opacity = static_cast<float>(colorsIn[role]["opacity"].asDouble().unwrapOr(1.0));
+            }
+            if (over[role].isString()) c = hexToColor(over[role].asString().unwrapOr(""), c);
+            setChannelColor(editor, ch, c, false, opacity);
+            chan[role] = ch;
+            return ch;
+        };
+
+        std::vector<PlaceSpec> specs;
+        auto add = [&](matjson::Value const& p, double x, double y, bool mirror) {
+            if (x < area.minX - 15 || x > area.maxX + 15) return;
+            PlaceSpec s;
+            s.id = static_cast<int>(p["id"].asInt().unwrapOr(1));
+            s.x = x;
+            s.y = y;
+            double rot = p["rot"].asDouble().unwrapOr(0.0);
+            s.rotation = mirror ? -rot : rot;
+            s.scaleX = p["sx"].asDouble().unwrapOr(1.0);
+            s.scaleY = p["sy"].asDouble().unwrapOr(1.0);
+            s.flipX = (p["fx"].asInt().unwrapOr(0) != 0) != mirror;
+            s.flipY = p["fy"].asInt().unwrapOr(0) != 0;
+            int z = 0;
+            if (zLayerFromName(p["z"].asString().unwrapOr("B3"), z)) s.zLayer = z;
+            if (p.contains("zo")) {
+                s.zOrder = static_cast<int>(p["zo"].asInt().unwrapOr(0));
+                s.hasZOrder = true;
+            }
+            s.color = channelFor(p["c"].asString().unwrapOr(""));
+            s.detailColor = channelFor(p["d"].asString().unwrapOr(""));
+            if (int g = intArg(args, "group", 0); g > 0) s.groups.push_back(g);
+            specs.push_back(std::move(s));
+        };
+
+        // ---- bands
+        int bands = 0;
+        if (R["bands"].isArray()) {
+            for (auto const& b : R["bands"]) {
+                double const period = b["period"].asDouble().unwrapOr(0.0);
+                if (period < 10 || !b["pieces"].isArray()) continue;
+                auto const anchor = b["anchor"].asString().unwrapOr("middle");
+                double const y0 = anchor == "bottom" ? area.minY : anchor == "top" ? area.maxY : midY;
+                for (double x0 = area.minX; x0 < area.maxX; x0 += period) {
+                    for (auto const& p : b["pieces"]) {
+                        add(p, x0 + p["u"].asDouble().unwrapOr(0.0), y0 + p["v"].asDouble().unwrapOr(0.0), false);
+                    }
+                }
+                ++bands;
+            }
+        }
+
+        // ---- chunks of debris, shuffled, some mirrored
+        std::vector<matjson::Value> chunks;
+        if (R["chunks"].isArray() && boolArg(args, "debris", true)) {
+            for (auto const& c : R["chunks"]) {
+                if (c["pieces"].isArray() && c["pieces"].size() >= 30) chunks.push_back(c);
+            }
+        }
+        int laid = 0;
+        if (!chunks.empty()) {
+            std::mt19937 rng(static_cast<unsigned>(intArg(args, "seed", static_cast<int>(area.minX))));
+            double const gap = numArg(args, "gap", 0.0);
+            std::vector<size_t> order;
+            double x = area.minX;
+            int last = -1;
+            while (x < area.maxX) {
+                if (order.empty()) {
+                    for (size_t i = 0; i < chunks.size(); ++i) order.push_back(i);
+                    std::shuffle(order.begin(), order.end(), rng);
+                    if (order.size() > 1 && static_cast<int>(order.back()) == last) std::swap(order.front(), order.back());
+                }
+                auto const i = order.back();
+                order.pop_back();
+                last = static_cast<int>(i);
+                auto const& c = chunks[i];
+                double const w = c["w"].asDouble().unwrapOr(400.0);
+                bool const mirror = std::uniform_int_distribution<int>(0, 1)(rng) == 1;
+                for (auto const& p : c["pieces"]) {
+                    double u = p["u"].asDouble().unwrapOr(0.0);
+                    if (mirror) u = w - u;
+                    add(p, x + u, midY + p["v"].asDouble().unwrapOr(0.0), mirror);
+                }
+                x += w + gap;
+                ++laid;
+            }
+        }
+        if (specs.empty()) return fail("The background reference has nothing to place in this area.");
+
+        auto extra = matjson::Value::object();
+        extra["reference"] = refName;
+        extra["area"] = rectJson(area);
+        extra["bands"] = bands;
+        extra["chunks"] = laid;
+        auto ch = matjson::Value::object();
+        for (auto const& [role, n] : chan) ch[role] = n;
+        extra["channels"] = ch;
+        return placeBatch(editor, std::move(specs), "background", extra);
+    }
 }

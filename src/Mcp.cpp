@@ -202,6 +202,22 @@ namespace dm {
             "inputSchema": {"type": "object", "properties": {"objects": {"type": "array", "items": {"type": "string"}}}, "required": ["objects"]}
           },
           {
+            "name": "make_background",
+            "title": "Make a background",
+            "description": "Builds a learned background (styles/references/<name> background.json) behind an area on B4-B2: the creator's repeating bands (far wash, huge spike row) across it and their hand-placed debris chunks shuffled and mirrored around its middle, coloured by role in free channels. \"make a grief background\": tags [\"grief\"]; \"injury\" gives the deep-blue set. One undo step.",
+            "inputSchema": {"type": "object", "properties": {
+              "tags": {"type": "array", "items": {"type": "string"}, "description": "grief / injury, or a learned background's theme word (\"<word> background\" reference)."},
+              "reference": {"type": "string", "description": "Background reference name (default \"grief background\")."},
+              "area": {"type": "object", "properties": {"x1": {"type": "number"}, "y1": {"type": "number"}, "x2": {"type": "number"}, "y2": {"type": "number"}}, "description": "Default: the selection's bounds, else the view."},
+              "colors": {"type": "object", "description": "Hex per role to override: base, hot, black, accent."},
+              "debris": {"type": "boolean", "description": "Lay the debris chunks (default true)."},
+              "gap": {"type": "number", "description": "Extra space between debris chunks (default 0)."},
+              "seed": {"type": "integer"},
+              "group": {"type": "integer", "description": "Put every piece in this group (e.g. to move it with a trigger)."},
+              "first_channel": {"type": "integer", "description": "First channel to try for the colours (default 20)."}
+            }}
+          },
+          {
             "name": "undo",
             "title": "Undo",
             "description": "Undo the editor's last action (like Ctrl+Z).",

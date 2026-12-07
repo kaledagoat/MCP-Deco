@@ -1068,6 +1068,7 @@ namespace dm {
             if (name == "plan_deco") return planDecoTool(args);
             if (name == "learn_reference") return learnReferenceTool(args);
             if (name == "open_styles_folder") return openStylesFolderTool(args);
+            if (name == "make_background") return makeBackgroundTool(args);
             return fail("unknown tool " + name);
         }
     }
