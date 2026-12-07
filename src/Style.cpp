@@ -2656,9 +2656,9 @@ namespace dm {
                 }
                 else if (role == 1) {
                     if (o.glowInside.count(spec.id)) {
-                        // move it 15 units into the body (along the slope's inner normal: down-right for a slope at
+                        // move it 20 units into the body (along the slope's inner normal: down-right for a slope at
                         // rotation 0, through its flips and turn), then mirror it across its own line
-                        double lx = 0.7071 * 15, ly = -0.7071 * 15;
+                        double lx = 0.7071 * 20, ly = -0.7071 * 20;
                         if (spec.flipX) lx = -lx;
                         if (spec.flipY) ly = -ly;
                         double const rr = spec.rotation * 3.14159265358979 / 180.0;
