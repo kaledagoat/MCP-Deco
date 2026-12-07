@@ -1653,15 +1653,16 @@ namespace dm {
             zLayerFromName("B4", lB4);
             zLayerFromName("B5", lB5);
             zLayerFromName("default", lDef);
-            auto liftLayer = [&](MotifPiece const& p, PlaceSpec& c) {
+            auto liftLayer = [&](MotifPiece const& p, PlaceSpec& c) -> int {
                 int band = -1;
                 if (p.zLayer == lB5 || p.zLayer == lB4 || p.zLayer == lB3 || p.zLayer == lB2) band = 0;
                 else if (p.zLayer == lB1) band = 1;
                 else if (p.zLayer == lDef || p.zLayer == 0) band = 2;
-                if (band < 0) return; // T1..T4 stay where the creator put them
+                if (band < 0) return band; // T1..T4 stay where the creator put them
                 c.zLayer = lB1;
                 c.zOrder = 10 + band * 30 + std::clamp(p.hasZOrder ? p.zOrder : 0, -20, 20) / 2 + 10;
                 c.hasZOrder = true;
+                return band;
             };
             auto stampOrn = [&](ApplyOptions::Ornament const& orn, double cx, double cy, double k, double rot, bool mirrored) {
                 double const r = rot * 3.14159265358979 / 180.0;
@@ -1680,11 +1681,12 @@ namespace dm {
                     c.zLayer = p.zLayer;
                     c.zOrder = p.zOrder;
                     c.hasZOrder = p.hasZOrder;
-                    liftLayer(p, c);
+                    int const band = liftLayer(p, c);
                     c.noTouch = true;
                     res.specs.push_back(c);
                     res.styleOf.push_back(0);
-                    res.roleOf.push_back(p.color == 2 ? 16 : p.color == 3 ? 17 : 15);
+                    // accent pieces the creator kept behind the body (texture) get the dimmed accent copy
+                    res.roleOf.push_back(p.color == 2 ? 16 : p.color == 3 ? 17 : band == 0 ? 18 : 15);
                 }
             };
             for (auto const& orn : o.ornaments) {
