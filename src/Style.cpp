@@ -1719,8 +1719,22 @@ namespace dm {
                     res.roleOf.push_back(p.color == 2 ? 16 : p.color == 3 ? 17 : band == 0 ? 18 : 15);
                 }
             };
+            // Several body templates: only the one whose shape (width / height) is closest to this body's is used.
+            ApplyOptions::Ornament const* bodyPick = nullptr;
+            {
+                double best = 1e18;
+                for (auto const& orn : o.ornaments) {
+                    if (orn.place != "body") continue;
+                    double const d = std::fabs(std::log(std::max(1.0, orn.w) / std::max(1.0, orn.h)) - std::log(W / std::max(1.0, H)));
+                    if (d < best) {
+                        best = d;
+                        bodyPick = &orn;
+                    }
+                }
+            }
             for (auto const& orn : o.ornaments) {
                 double const w = std::max(1.0, orn.w), h = std::max(1.0, orn.h);
+                if (orn.place == "body" && &orn != bodyPick) continue;
                 if (orn.place == "body") {
                     double const kx = (W - 2) / w, ky = (H - 2) / h, k = std::min(kx, ky);
                     if (k > 0.1) stampOrn(orn, mx, my, k, 0, false, kx, ky);
