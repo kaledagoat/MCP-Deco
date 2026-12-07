@@ -1607,7 +1607,8 @@ namespace dm {
             }
         }
         // Details inside the body from a reference, laid into this body's box (the mirror pass mirrors them).
-        if (glowLayer && !o.inside.empty() && !cells.empty()) {
+        // Only on bodies of 3+ blocks: squeezed into one or two blocks a reference's inside details read as clutter.
+        if (glowLayer && !o.inside.empty() && cells.size() >= 3) {
             double x0 = 1e18, x1 = -1e18, y0 = 1e18, y1 = -1e18;
             for (auto const& [cx, cy] : cells) {
                 x0 = std::min(x0, cx * kGrid);
@@ -1627,6 +1628,14 @@ namespace dm {
                 c.scaleY = d.piece.sy * hw;
                 c.flipX = d.piece.fx;
                 c.flipY = d.piece.fy;
+                // keep it inside the body: its reach (half its longest side) must stay within the body's box and on a
+                // block (a long line poking out past the walls is left out); glows may spill
+                if (!d.glow) {
+                    double const ext = 0.5 * std::max((o.spriteLength ? o.spriteLength(c.id) : 30.0) * std::fabs(c.scaleX),
+                                                      (o.spriteHeight ? o.spriteHeight(c.id) : 30.0) * std::fabs(c.scaleY));
+                    if (std::fabs(c.x - mx) + ext > hw + 1 || std::fabs(c.y - my) + ext > hh + 1) continue;
+                    if (!solids.has(cellOf(c.x), cellOf(c.y))) continue;
+                }
                 res.specs.push_back(c);
                 res.styleOf.push_back(0);
                 res.roleOf.push_back(d.glow ? 3 : 11); // a glow inside the body is glow (top layer, glow colour)
