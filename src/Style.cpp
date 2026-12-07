@@ -1644,6 +1644,25 @@ namespace dm {
             }
             double const W = x1 - x0, H = y1 - y0, mx = (x0 + x1) / 2, my = (y0 + y1) / 2;
             double const pad = std::max(2.0, 0.06 * std::min(W, H));
+            // The creator's fill sat on the default layer, over B2/B1 pieces; ours is on B1 (z 0-2), so anything a
+            // template put behind the body (B5..B1, default) goes on B1 above our fill, in its original order.
+            int lB1 = 0, lB2 = 0, lB3 = 0, lB4 = 0, lB5 = 0, lDef = 0;
+            zLayerFromName("B1", lB1);
+            zLayerFromName("B2", lB2);
+            zLayerFromName("B3", lB3);
+            zLayerFromName("B4", lB4);
+            zLayerFromName("B5", lB5);
+            zLayerFromName("default", lDef);
+            auto liftLayer = [&](MotifPiece const& p, PlaceSpec& c) {
+                int band = -1;
+                if (p.zLayer == lB5 || p.zLayer == lB4 || p.zLayer == lB3 || p.zLayer == lB2) band = 0;
+                else if (p.zLayer == lB1) band = 1;
+                else if (p.zLayer == lDef || p.zLayer == 0) band = 2;
+                if (band < 0) return; // T1..T4 stay where the creator put them
+                c.zLayer = lB1;
+                c.zOrder = 10 + band * 30 + std::clamp(p.hasZOrder ? p.zOrder : 0, -20, 20) / 2 + 10;
+                c.hasZOrder = true;
+            };
             auto stampOrn = [&](ApplyOptions::Ornament const& orn, double cx, double cy, double k, double rot, bool mirrored) {
                 double const r = rot * 3.14159265358979 / 180.0;
                 for (auto const& p : orn.pieces) {
@@ -1661,6 +1680,7 @@ namespace dm {
                     c.zLayer = p.zLayer;
                     c.zOrder = p.zOrder;
                     c.hasZOrder = p.hasZOrder;
+                    liftLayer(p, c);
                     c.noTouch = true;
                     res.specs.push_back(c);
                     res.styleOf.push_back(0);
