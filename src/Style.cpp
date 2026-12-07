@@ -1608,7 +1608,9 @@ namespace dm {
         }
         // Details inside the body from a reference, laid into this body's box (the mirror pass mirrors them).
         // Only on bodies of 3+ blocks: squeezed into one or two blocks a reference's inside details read as clutter.
-        if (glowLayer && !o.inside.empty() && cells.size() >= 3) {
+        // A monster (a body with eyes) gets none of a reference's copied inside pieces: they read as clutter around the eyes.
+        bool const monster = std::any_of(anchors.begin(), anchors.end(), [&](ShapeAnchor const& a) { return !detailOfBlocks(a, solids) && isFeature(a); });
+        if (glowLayer && !o.inside.empty() && cells.size() >= 3 && !monster) {
             double x0 = 1e18, x1 = -1e18, y0 = 1e18, y1 = -1e18;
             for (auto const& [cx, cy] : cells) {
                 x0 = std::min(x0, cx * kGrid);
@@ -2049,6 +2051,8 @@ namespace dm {
                             seg(sx0 + tx * d * ks - nx * d, sy0 + ty * d * ks - ny * d, ex0 + tx * d * ke - nx * d, ey0 + ty * d * ke - ny * d);
                         }
                     }
+                } else if ((name == "gate" || name == "windows" || name == "pillars" || name == "ledges") && monster) {
+                    continue; // castle features don't belong on a monster
                 } else if (name == "gate" || name == "windows" || name == "pillars" || name == "ledges") {
                     // castle details: an arched gate in the bottom cell on the middle line, round windows in the other
                     // cells (with a soft glow), pillar lines between bottom cells, a ledge line across tower cells
@@ -2592,6 +2596,8 @@ namespace dm {
                 int const tid = *textureIds.begin();
                 size_t n = 0;
                 for (auto const& [cx, cy] : cells) {
+                    // a monster gets only a few, spread out (every third block, at most 4); otherwise up to 24
+                    if (monster && (((cx + cy) % 3 + 3) % 3 != 0 || n >= 4)) continue;
                     if (++n > 24) break;
                     for (int r = 0; r < 360; r += 90) {
                         double const a = r * 3.14159265358979 / 180.0;
