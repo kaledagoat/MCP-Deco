@@ -818,7 +818,17 @@ namespace dm {
         matjson::Value brief = args["brief"].isObject() ? args["brief"] : matjson::Value::object();
         // A learned reference (learn_reference): its glows, colours, pulses and mirror are the defaults under the brief.
         std::optional<matjson::Value> reference;
-        if (auto refName = strArg(args, "reference", ""); !refName.empty()) {
+        auto refName = strArg(args, "reference", "");
+        // "grief" / hell without a reference: the player's GRIEF look (inside glow, inside details, spike glow), from the
+        // "grief castle" reference when it exists. reference "none" turns this off.
+        if (refName.empty() && args["tags"].isArray()) {
+            for (auto const& t : args["tags"]) {
+                auto const tag = lower(t.asString().unwrapOr(""));
+                if ((tag == "grief" || tag == "hell") && loadReference("grief castle")) refName = "grief castle";
+            }
+        }
+        if (refName == "none") refName.clear();
+        if (!refName.empty()) {
             reference = loadReference(refName);
             if (!reference) return fail(fmt::format("No reference called \"{}\" (learn one with learn_reference).", refName));
             auto bc = brief["colors"].isObject() ? brief["colors"] : matjson::Value::object();
