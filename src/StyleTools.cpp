@@ -1594,9 +1594,15 @@ namespace dm {
             }
             for (auto const& pl : list) {
                 int ch = 0;
+                bool toGroup = false;
                 if (pl["target"].isString()) {
                     auto t = pl["target"].asString().unwrapOr("");
-                    ch = t == "base" ? familyBase : t == "hot" ? familyHot : std::atoi(t.c_str());
+                    if (t.rfind("group", 0) == 0) {
+                        toGroup = true; // "group N": pulse every object in group N (main and detail colour)
+                        ch = std::atoi(t.c_str() + 5);
+                    } else {
+                        ch = t == "base" ? familyBase : t == "hot" ? familyHot : std::atoi(t.c_str());
+                    }
                 } else {
                     ch = static_cast<int>(pl["target"].asInt().unwrapOr(0));
                 }
@@ -1616,9 +1622,21 @@ namespace dm {
                     t.id = 1006;
                     t.x = x;
                     t.y = structBox->maxY + 60;
-                    t.keys = { { 51, std::to_string(ch) }, { 52, "0" }, { 48, "0" }, { 7, std::to_string(c.r) }, { 8, std::to_string(c.g) },
+                    t.keys = { { 51, std::to_string(ch) }, { 52, toGroup ? "1" : "0" }, { 48, "0" }, { 7, std::to_string(c.r) }, { 8, std::to_string(c.g) },
                         { 9, std::to_string(c.b) }, { 45, fmt::format("{}", fi) }, { 46, fmt::format("{}", ho) }, { 47, fmt::format("{}", fo) },
                         { 36, "1" } };
+                    // HSV mode: {"h": shift, "s": x, "v": x, "s_add": bool, "v_add": bool, "copy": channel}: the pulse
+                    // takes the copy channel's colour (0: the target's own) through this HSV change
+                    if (pl["hsv"].isObject()) {
+                        auto const& h = pl["hsv"];
+                        for (auto& [k, v] : t.keys) {
+                            if (k == 48) v = "1";
+                        }
+                        t.keys.push_back({ 49, fmt::format("{}a{}a{}a{}a{}", h["h"].asDouble().unwrapOr(0), h["s"].asDouble().unwrapOr(1),
+                                                    h["v"].asDouble().unwrapOr(1), h["s_add"].asBool().unwrapOr(false) ? 1 : 0,
+                                                    h["v_add"].asBool().unwrapOr(false) ? 1 : 0) });
+                        t.keys.push_back({ 50, std::to_string(h["copy"].asInt().unwrapOr(0)) });
+                    }
                     triggers.push_back(std::move(t));
                 }
                 auto shown = pl;

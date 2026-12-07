@@ -978,11 +978,11 @@ namespace dm {
                 return fail("The game didn't rebuild every object (object limit?); nothing changed");
             }
             editor->addToUndoList(UndoObject::createWithArray(created, UndoCommand::Paste), false);
+            // remove exactly the rebuilt objects: deleting a selection would also take objects linked to them
             auto ui = editor->m_editorUI;
             ui->deselectAll();
-            ui->selectObjects(old, true);
-            ui->onDeleteSelected(nullptr);
-            ui->deselectAll();
+            editor->addToUndoList(UndoObject::createWithArray(old, UndoCommand::Delete), false);
+            for (auto obj : CCArrayExt<GameObject*>(old)) editor->removeObject(obj, true);
             ui->updateButtons();
             out["note"] = "Objects were rebuilt with the new channels (new uids); two undo steps.";
             return ok(out);
