@@ -1558,6 +1558,9 @@ namespace dm {
                         // the hot colour through the objects' own HSV (colors.hot_hsv "h a s a v a sAdd a vAdd")
                         if ((roles[i] == 9 || roles[i] == 14 || roles[i] == 16) && bc["hot_hsv"].isString())
                             sp.keys.push_back({ 41, "1" }), sp.keys.push_back({ 43, bc["hot_hsv"].asString().unwrapOr("") });
+                        // the pink pieces through their own HSV too (colors.pink_hsv)
+                        if (roles[i] == 21 && bc["pink_hsv"].isString())
+                            sp.keys.push_back({ 41, "1" }), sp.keys.push_back({ 43, bc["pink_hsv"].asString().unwrapOr("") });
                     }
                     auto v = matjson::Value::object();
                     v["base"] = base;
