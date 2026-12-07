@@ -177,6 +177,9 @@ namespace dm {
         // centre, color = tint 1 accent, 2 glow, 3 hot, 4 white, 5 own colour) placed per section of the body - a navy
         // part (chevrons on both walls evenly spaced, a crystal framed by crescents, stars, a dot row, glow) and a water
         // part (tiles, foam on top, spikes below, bubbles, a fish, glow, a seam where they meet).
+        // Edge pieces the player wants as a texture instead (reference "edge_to_texture": ids): left off the edges and
+        // laid inside every block as a faint four-way rosette (dimmed accent), behind the details.
+        std::set<int> edgeToTexture;
         std::string layout;
         std::map<std::string, std::vector<MotifPiece>> units;
         // Flat line shapes drawn on the body with 3D-line pieces (not 3D): mouth, core_frame, nose, forehead,

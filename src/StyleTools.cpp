@@ -1121,6 +1121,11 @@ namespace dm {
                 o.inside.push_back(det);
             }
         }
+        if (reference && (*reference)["edge_to_texture"].isArray()) {
+            for (auto const& v : (*reference)["edge_to_texture"]) {
+                if (auto i = v.asInt()) o.edgeToTexture.insert(static_cast<int>(i.unwrap()));
+            }
+        }
         // Layout by rules, with the creator's single ornaments as units.
         if (reference && (*reference)["layout"].isString()) {
             o.layout = (*reference)["layout"].asString().unwrapOr("");

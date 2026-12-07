@@ -2530,6 +2530,7 @@ namespace dm {
             zLayerFromName("T2", t2);
             ApplyResult out;
             out.channels.clear();
+            std::set<int> textureIds; // edge pieces turned into an inside texture (o.edgeToTexture)
             for (size_t i = 0; i < res.specs.size(); ++i) {
                 auto spec = res.specs[i];
                 int const role = res.roleOf[i];
@@ -2563,6 +2564,10 @@ namespace dm {
                     spec.zOrder = 21; // eye beams: just over the eye's dark fill, under the eye glow
                     spec.hasZOrder = true;
                 }
+                else if (role == 1 && o.edgeToTexture.count(spec.id)) {
+                    textureIds.insert(spec.id);
+                    continue;
+                }
                 else if (role == 1) {
                     int const kind = o.pieceKind(spec.id);
                     if (kind != 2 && o.snapStep > 0) {
@@ -2581,6 +2586,30 @@ namespace dm {
                 out.specs.push_back(std::move(spec));
                 out.styleOf.push_back(res.styleOf[i]);
                 out.roleOf.push_back(res.roleOf[i]);
+            }
+            // the edge pieces turned texture: a faint four-way rosette inside every block (at most 24 blocks)
+            if (!textureIds.empty()) {
+                int const tid = *textureIds.begin();
+                size_t n = 0;
+                for (auto const& [cx, cy] : cells) {
+                    if (++n > 24) break;
+                    for (int r = 0; r < 360; r += 90) {
+                        double const a = r * 3.14159265358979 / 180.0;
+                        PlaceSpec t;
+                        t.id = tid;
+                        t.x = centerOf(cx) + 7 * std::sin(a);
+                        t.y = centerOf(cy) + 7 * std::cos(a);
+                        t.rotation = r;
+                        t.scaleX = t.scaleY = 0.5;
+                        t.zLayer = b1;
+                        t.zOrder = 5;
+                        t.hasZOrder = true;
+                        t.noTouch = true;
+                        out.specs.push_back(t);
+                        out.styleOf.push_back(0);
+                        out.roleOf.push_back(18); // dimmed accent (the family's faint copy)
+                    }
+                }
             }
             res.specs = std::move(out.specs);
             res.styleOf = std::move(out.styleOf);
