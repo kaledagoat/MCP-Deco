@@ -9,6 +9,7 @@ Every new piece is No Touch and goes in the decorate's group.
 
 Usage: python tools/injury_plus.py      (decorates the editor selection)
        python tools/injury_plus.py --no-hang  (no spike fringe / chains)
+       python tools/injury_plus.py --monster  (the player says it's a monster: eyes lit, no castle features)
 Needs the Deco MCP running in Geometry Dash (http://127.0.0.1:47823/mcp).
 """
 import json, math, sys, urllib.request
@@ -78,7 +79,8 @@ def main():
     full = [o for o in blocks if abs(o.get("w", 30) - 30) < 0.5 and abs(o.get("h", 30) - 30) < 0.5 and o.get("rotation", 0) % 90 == 0]
 
     # 1. the injury base
-    r = json.loads(call("decorate_with_style", {"tags": ["injury"], "target": "selection", "density": 2.2, "scene_colors": False,
+    tags = ["injury"] + (["monster"] if "--monster" in sys.argv else [])
+    r = json.loads(call("decorate_with_style", {"tags": tags, "target": "selection", "density": 2.2, "scene_colors": False,
                                                 "object_color": True, "parts": {"on_blocks": True, "background": False},
                                                 "brief": {"pulses": [], "shapes": [], "colors": {"hot": "#2B55FF"}}}))
     group = r.get("group")
@@ -91,7 +93,12 @@ def main():
     FILL_IDS = {211, 251, 259, 266, 273}                                  # see-through fill / inset squares
     GLOW_IDS = {1011, 1012, 1013, 1269, 1270, 1293, 1272, 1271, 1292, 1291, 503, 504, 505, 1273, 1274}   # rim fades
     keep = lambda o: (o.get("z_layer") == "B1" and o["id"] in FILL_IDS) or (o.get("z_layer") == "T2" and o["id"] in GLOW_IDS)
-    drop = [o["uid"] for o in deco if not keep(o)]
+    # only the inside of full blocks gets cleared: spike stacks, eye/slope glows and edge pieces stay
+    hazards = [o for o in sel if o["kind"] == "hazard"]
+    others = [o for o in blocks if o not in full]
+    inside_full = lambda o: any(abs(o["x"] - b["x"]) <= 12 and abs(o["y"] - b["y"]) <= 12 for b in full)
+    near = lambda o, objs, d: any(abs(o["x"] - h["x"]) <= d and abs(o["y"] - h["y"]) <= d for h in objs)
+    drop = [o["uid"] for o in deco if not keep(o) and inside_full(o) and not near(o, hazards, 18) and not near(o, others, 16)]
     fills = [o for o in deco if o.get("z_layer") == "B1"]
     glow_pieces = [o for o in deco if o.get("z_layer") == "T2"]
     chs = json.loads(call("get_color_channels", {})); chs = {c["channel"]: c for c in chs.get("channels", chs)}
