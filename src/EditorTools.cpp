@@ -261,7 +261,7 @@ namespace dm {
                 text += buildObjectString(saved);
                 text += ';';
             }
-            auto created = editor->createObjectsFromString(text, true, false);
+            auto created = editor->createObjectsFromString(text, true, true);   // noLimit: the editor's object-limit warning would otherwise make it create nothing past 80k
             if (!created || created->count() == 0) return fail("The game didn't create any objects (object limit reached?)");
             editor->addToUndoList(UndoObject::createWithArray(created, UndoCommand::Paste), false);
             auto ui = editor->m_editorUI;
@@ -984,7 +984,7 @@ namespace dm {
             auto out = matjson::Value::object();
             out["changed"] = changed;
             if (!changed) return ok(out);
-            auto created = editor->createObjectsFromString(text, true, false);
+            auto created = editor->createObjectsFromString(text, true, true);   // noLimit: the editor's object-limit warning would otherwise make it create nothing past 80k
             if (!created || static_cast<int>(created->count()) != changed) {
                 if (created && created->count()) {
                     auto ui = editor->m_editorUI;
@@ -1022,7 +1022,7 @@ namespace dm {
                 }
             }
             if (!n) return fail("objects: a list of saved object strings (\"1,id,2,x,3,y,...\")");
-            auto created = editor->createObjectsFromString(text, true, false);
+            auto created = editor->createObjectsFromString(text, true, true);   // noLimit: the editor's object-limit warning would otherwise make it create nothing past 80k
             if (!created || created->count() == 0) return fail("The game didn't create any objects");
             editor->addToUndoList(UndoObject::createWithArray(created, UndoCommand::Paste), false);
             auto ui = editor->m_editorUI;
